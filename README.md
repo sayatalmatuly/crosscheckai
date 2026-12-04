@@ -54,12 +54,16 @@
 1. Создайте проект на supabase.com (Authentication → Providers → Email включён по умолчанию).
 2. Authentication → URL Configuration: Site URL `http://localhost:3000`, в Redirect URLs добавьте
    `http://localhost:3000/dashboard` и `http://localhost:3000/reset-password`.
-3. `frontend/.env.local` (шаблон — `frontend/.env.local.example`): `NEXT_PUBLIC_SUPABASE_URL` и публичный ключ
-   `NEXT_PUBLIC_SUPABASE_ANON_KEY` (anon или publishable; секретный service_role сюда не кладите).
-4. `backend/.env` (шаблон — `backend/.env.example`): `SUPABASE_URL`. Django проверяет подпись токена по ключам
-   проекта (JWKS); для старых проектов с HS256 добавьте `SUPABASE_JWT_SECRET`.
-5. По желанию — база в Supabase: `DATABASE_URL` (Settings → Database → Connection string, Session pooler),
-   затем `./run.sh --reset` создаст таблицы и демо-данные. Без `DATABASE_URL` остаётся локальная SQLite.
+3. `frontend/.env.local` (шаблон — `frontend/.env.local.example`): `NEXT_PUBLIC_SUPABASE_URL` =
+   `https://<project-ref>.supabase.co` и публичный ключ `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Publishable key
+   (`sb_publishable_…`) или, в старых проектах, anon (`eyJ…`). Секретный ключ (`sb_secret_…` / service_role)
+   сайт не примет и покажет предупреждение.
+4. `backend/.env` (шаблон — `backend/.env.example`): `SUPABASE_URL` — тот же адрес. Django проверяет подпись
+   токена по открытым ключам проекта (JWKS), аудиторию `authenticated` и издателя `<SUPABASE_URL>/auth/v1`;
+   для старых проектов с HS256 добавьте `SUPABASE_JWT_SECRET`. Ключи задаются в **обоих** файлах — если только
+   в одном, сайт покажет красное предупреждение.
+5. По желанию — база в Supabase: `DATABASE_URL` (Connect → Session pooler, порт 5432; Transaction pooler 6543
+   тоже поддержан), затем `./run.sh --reset` создаст таблицы и демо-данные. Без `DATABASE_URL` — локальная SQLite.
 6. Перезапустите `./run.sh`.
 
 С ключами все `/api/*` требуют вход; при первом входе пользователь получает профиль в бюро.

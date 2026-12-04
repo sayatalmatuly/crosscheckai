@@ -406,7 +406,10 @@ export const DICT: Record<"kk" | "en", Record<string, string>> = {
   "исправить сечение на {x}": "қиманы {x} етіп түзету",
   "добавить на чертёж {x}": "сызбаға {x} қосу",
   "добавить элемент в расчёт или убрать с чертежа": "элементті есепке қосу немесе сызбадан алып тастау",
-  "Рабочая документация": "Жұмыс құжаттамасы"
+  "Рабочая документация": "Жұмыс құжаттамасы",
+  "В NEXT_PUBLIC_SUPABASE_ANON_KEY указан СЕКРЕТНЫЙ ключ (service_role / sb_secret_). Замените на publishable или anon.": "NEXT_PUBLIC_SUPABASE_ANON_KEY ішінде ҚҰПИЯ кілт көрсетілген (service_role / sb_secret_). Оны publishable немесе anon кілтіне ауыстырыңыз.",
+  "Supabase включён на сервере (backend/.env), но не на сайте (frontend/.env.local) — впишите ключи в оба файла.": "Supabase серверде (backend/.env) қосулы, бірақ сайтта (frontend/.env.local) емес — кілттерді екі файлға да жазыңыз.",
+  "Supabase включён на сайте, но не на сервере: API открыто без проверки входа. Впишите SUPABASE_URL в backend/.env.": "Supabase сайтта қосулы, бірақ серверде емес: API кіруді тексермей ашық. SUPABASE_URL мәнін backend/.env файлына жазыңыз."
  },
  "en": {
   "Как работает": "How it works",
@@ -814,6 +817,9 @@ export const DICT: Record<"kk" | "en", Record<string, string>> = {
   "исправить сечение на {x}": "change section to {x}",
   "добавить на чертёж {x}": "add {x} to the drawing",
   "добавить элемент в расчёт или убрать с чертежа": "add the element to the calculation or remove it from the drawing",
-  "Рабочая документация": "Working documentation"
+  "Рабочая документация": "Working documentation",
+  "В NEXT_PUBLIC_SUPABASE_ANON_KEY указан СЕКРЕТНЫЙ ключ (service_role / sb_secret_). Замените на publishable или anon.": "NEXT_PUBLIC_SUPABASE_ANON_KEY contains a SECRET key (service_role / sb_secret_). Replace it with the publishable or anon key.",
+  "Supabase включён на сервере (backend/.env), но не на сайте (frontend/.env.local) — впишите ключи в оба файла.": "Supabase is enabled on the server (backend/.env) but not on the site (frontend/.env.local) — put the keys in both files.",
+  "Supabase включён на сайте, но не на сервере: API открыто без проверки входа. Впишите SUPABASE_URL в backend/.env.": "Supabase is enabled on the site but not on the server: the API is open without sign-in checks. Set SUPABASE_URL in backend/.env."
  }
 };

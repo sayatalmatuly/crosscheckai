@@ -13,7 +13,12 @@ PROJECTS_DIR = Path(os.environ.get("CROSSCHECK_PROJECTS", BASE_DIR.parent / "pro
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-crosscheck-local-key")
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]", "*"] if DEBUG else ["localhost", "127.0.0.1"]
+if not DEBUG and SECRET_KEY.startswith("dev-only"):
+    raise RuntimeError("DJANGO_DEBUG=0: задайте DJANGO_SECRET_KEY в backend/.env")
+# Django слушает только локально (сайт ходит к нему через прокси Next.js), поэтому хватает localhost
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if h.strip()]
+if DEBUG:
+    ALLOWED_HOSTS.append("*")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -62,6 +67,10 @@ WSGI_APPLICATION = "crosscheck.wsgi.application"
 # По умолчанию SQLite; если задан DATABASE_URL (например, Postgres в Supabase) — он.
 if os.environ.get("DATABASE_URL"):
     DATABASES = {"default": dj_database_url.config(conn_max_age=60, ssl_require=os.environ.get("DATABASE_SSL", "1") == "1")}
+    if str(DATABASES["default"].get("PORT")) == "6543":
+        # Transaction pooler Supabase (порт 6543) не держит курсоры и соединения между запросами
+        DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
+        DATABASES["default"]["CONN_MAX_AGE"] = 0
 else:
     DATABASES = {
         "default": {
@@ -95,7 +104,9 @@ REST_FRAMEWORK = {
     "UNAUTHENTICATED_USER": None,
 }
 
-CORS_ALLOWED_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
+# Браузер обращается к Django только через прокси Next.js (/api) — CORS нужен лишь для прямых запросов
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get(
+    "DJANGO_CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000").split(",") if o.strip()]
 
 # Большие DWG (100+ МБ) пишутся во временный файл, а не держатся в памяти
 DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024

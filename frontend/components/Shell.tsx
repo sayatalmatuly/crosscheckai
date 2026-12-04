@@ -8,7 +8,7 @@ import {
 import { apiFetch, usePoll, type Me } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { LangSwitch, useT , tr } from "@/lib/i18n";
-import { supabaseConfigured } from "@/lib/supabase";
+import { supabaseConfigured, supabaseKeyError } from "@/lib/supabase";
 import { Avatar } from "./ui";
 
 const NAV = [
@@ -114,6 +114,19 @@ function SearchBox() {
   );
 }
 
+/** Ключи Supabase заданы только на сайте или только на сервере — вход не заработает. */
+function ConfigWarning() {
+  const [msg, setMsg] = useState<string | null>(supabaseKeyError ? tr(supabaseKeyError) : null);
+  useEffect(() => {
+    apiFetch("/api/health").then((r) => r.json()).then((h: { auth: boolean }) => {
+      if (h.auth && !supabaseConfigured) setMsg(tr("Supabase включён на сервере (backend/.env), но не на сайте (frontend/.env.local) — впишите ключи в оба файла."));
+      else if (!h.auth && supabaseConfigured) setMsg(tr("Supabase включён на сайте, но не на сервере: API открыто без проверки входа. Впишите SUPABASE_URL в backend/.env."));
+    }).catch(() => {});
+  }, []);
+  if (!msg) return null;
+  return <div className="mx-4 mt-3 rounded-xl border border-crit/40 bg-crit/10 px-4 py-2.5 text-sm text-crit sm:mx-8">{msg}</div>;
+}
+
 function DemoBadge() {
   const t = useT();
   return (
@@ -194,6 +207,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </Link>
           <UserMenu initials={me?.profile.initials ?? "…"} name={me?.profile.full_name ?? ""} />
         </header>
+        <ConfigWarning />
         <main className="flex-1 px-4 pb-10 sm:px-8">{children}</main>
       </div>
     </div>

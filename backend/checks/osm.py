@@ -13,7 +13,9 @@ from pathlib import Path
 
 from django.conf import settings
 
-MIRRORS = [
+import os
+
+MIRRORS = [u for u in [os.environ.get("OVERPASS_URL", "").strip()] if u] + [
     "https://overpass-api.de/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",

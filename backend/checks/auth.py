@@ -31,7 +31,9 @@ def verify_token(token):
     """Проверка подписи и срока: асимметричные ключи проекта (JWKS) или общий JWT secret (HS256)."""
     header = jwt.get_unverified_header(token)
     alg = header.get("alg", "")
-    opts = dict(audience=settings.SUPABASE_JWT_AUDIENCE, options={"require": ["exp", "sub"]}, leeway=30)
+    issuer = settings.SUPABASE_URL.rstrip("/") + "/auth/v1"  # токены выдаёт Auth именно этого проекта
+    opts = dict(audience=settings.SUPABASE_JWT_AUDIENCE, issuer=issuer,
+                options={"require": ["exp", "sub", "iss"]}, leeway=30)
     if alg == "HS256":
         if not settings.SUPABASE_JWT_SECRET:
             raise jwt.InvalidTokenError("токен подписан общим секретом, а SUPABASE_JWT_SECRET не задан")
