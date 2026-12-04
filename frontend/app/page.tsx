@@ -1,136 +1,189 @@
 "use client";
 import Link from "next/link";
-import { AlertTriangle, CalendarClock, CircleCheck, Folder } from "lucide-react";
-import { fmtClock, fmtDate, fmtNum, usePoll, type ActivityRow, type DrawingRow, type ProjectRow, type SeriesPoint } from "@/lib/api";
-import { AreaChart } from "@/components/charts";
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+import {
+  ArrowRight, Box, Building2, CheckCircle2, FileSearch, Globe2, HardDrive, Layers, MapPinned, ScanLine, ShieldCheck, Upload,
+} from "lucide-react";
 import { BuildingArt } from "@/components/BuildingArt";
-import { ProjectsFooter, ProjectsTable } from "@/components/ProjectsTable";
-import { Avatar, Card, Donut, Empty, Kpi, Loading, MoreLink, Offline, Progress } from "@/components/ui";
-import { RoleSwitch } from "@/components/RoleSwitch";
+import { Logo } from "@/components/Shell";
+import { Badge } from "@/components/ui";
+import { useAuth } from "@/lib/auth";
+import { LangSwitch, useT } from "@/lib/i18n";
 
-interface Dashboard {
-  organization: string;
-  kpi: { active_projects: number; checks_done_pct: number; critical_issues: number; deadline_risk: number };
-  progress: { ok: number; with_issues: number; needs_check: number; total: number };
-  projects: ProjectRow[];
-  critical: { id: number; title: string; element: string; location: string; sheet: string; drawing_id: number; drawing: string; project: string }[];
-  critical_total: number;
-  recent_drawings: DrawingRow[];
-  activity: ActivityRow[];
-  compliance_series: SeriesPoint[];
-  deadlines: { id: number; name: string; deadline: string; days_left: number; status: string }[];
-}
+const FEATURES = [
+  { icon: FileSearch, title: "Сверка КЖ с расчётом", text: "Сечения b×h и армирование колонн и балок на чертеже сравниваются с расчётом из ЛИРА-САПР или SCAD." },
+  { icon: Layers, title: "DWG, DXF и PDF", text: "Чертежи AutoCAD открываются прямо в браузере, PDF — как документ. Ничего не нужно переводить вручную." },
+  { icon: Box, title: "3D-модель из плана", text: "По двумерному чертежу строится объёмная модель здания, ошибки подсвечены на нужных элементах." },
+  { icon: MapPinned, title: "Участок на карте", text: "Здание из чертежа ставится на реальный участок: видно, если оно выходит за границу или задевает соседей." },
+  { icon: HardDrive, title: "Установка в бюро", text: "Сервер стоит у вас: чертежи под NDA не покидают компанию." },
+  { icon: Globe2, title: "Русский, казахский, английский", text: "Интерфейс на трёх языках — переключается одним нажатием." },
+];
 
-export default function GipDashboard() {
-  const { data, error } = usePoll<Dashboard>("/api/dashboard", 3000);
-  if (!data) return <><Offline message={error} /><Loading /></>;
-  const { kpi, progress } = data;
-  const pct = progress.total ? Math.round((100 * progress.ok) / progress.total) : 0;
+const STEPS = [
+  { icon: Upload, title: "Сохраните чертёж", text: "Инженер сохраняет DWG или DXF в папку проекта или загружает на сайт." },
+  { icon: ScanLine, title: "Сверка с расчётом", text: "Через несколько секунд система находит расхождения сечений и армирования." },
+  { icon: CheckCircle2, title: "ГИП видит итог", text: "На дашборде — список ошибок с подсказкой, что исправить, и статус каждого проекта." },
+];
+
+const PLANS = [
+  { name: "Старт", price: "~150 000 ₸", period: "в месяц", note: "до 2 проектов в месяц" },
+  { name: "Про", price: "~400 000 ₸", period: "в месяц", note: "до 6 проектов в месяц", accent: true },
+  { name: "Бизнес", price: "от 900 000 ₸", period: "в месяц", note: "без ограничения проектов" },
+];
+
+export default function Landing() {
+  const { status } = useAuth();
+  const router = useRouter();
+  const t = useT();
+  useEffect(() => { if (status === "in") router.replace("/dashboard"); }, [status, router]);
+
   return (
-    <div className="space-y-5">
-      <Offline message={error} />
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="space-y-5">
-          <div className="relative overflow-hidden rounded-2xl">
-            <BuildingArt className="pointer-events-none absolute right-0 top-0 h-full w-[60%] opacity-90" />
-            <div className="relative py-2">
-              <div className="text-sm text-muted">{data.organization}</div>
-              <h1 className="mt-1 text-3xl font-semibold tracking-tight sm:text-4xl">Здравствуйте, ГИП</h1>
-              <p className="mt-1 text-sm text-muted">Актуальный статус проектов и проверок</p>
-              <div className="mt-4"><RoleSwitch /></div>
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi icon={<Folder size={22} />} value={kpi.active_projects} label="Активных проектов" href="/projects" />
-            <Kpi icon={<CircleCheck size={22} />} value={`${kpi.checks_done_pct}%`} label="Чертежей проверено"
-              extra={<Progress value={kpi.checks_done_pct} className="mt-2" />} />
-            <Kpi icon={<AlertTriangle size={22} />} value={kpi.critical_issues} label="Критических расхождений" tone="crit" href="/checks" />
-            <Kpi icon={<CalendarClock size={22} />} value={kpi.deadline_risk} label="Проекта с риском по срокам" tone="warn" />
-          </div>
-          <section className="card">
-            <ProjectsTable projects={data.projects} limit={6} footer={<ProjectsFooter />} />
-          </section>
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
-            <Card title="Динамика соответствия"><AreaChart points={data.compliance_series} /></Card>
-            <Card title="Ближайшие дедлайны" action={<MoreLink href="/projects" />}>
-              <div className="space-y-2">
-                {data.deadlines.map((d) => (
-                  <Link key={d.id} href={`/projects/${d.id}`}
-                    className="flex items-center gap-3 rounded-xl border border-line bg-panel2 px-3 py-2.5 text-sm hover:border-accent/40">
-                    <span className={`h-6 w-1 rounded-full ${d.days_left <= 14 ? "bg-crit" : "bg-warn"}`} />
-                    <CalendarClock size={15} className="text-muted" />
-                    <span className="flex-1 font-medium">{d.name}</span>
-                    <span className="text-muted">{fmtDate(d.deadline)}</span>
-                  </Link>
-                ))}
-                {!data.deadlines.length && <Empty>Нет ближайших сроков</Empty>}
-              </div>
-            </Card>
+    <div className="min-h-screen">
+      <header className="sticky top-0 z-30 border-b border-line bg-bg/75 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-6xl items-center gap-6 px-5 py-4">
+          <Logo href="/" />
+          <nav className="hidden flex-1 items-center gap-6 text-sm text-muted md:flex">
+            <a href="#how" className="hover:text-fg">{t("Как работает")}</a>
+            <a href="#features" className="hover:text-fg">{t("Возможности")}</a>
+            <a href="#audience" className="hover:text-fg">{t("Для кого")}</a>
+            <a href="#pricing" className="hover:text-fg">{t("Тарифы")}</a>
+          </nav>
+          <div className="ml-auto flex items-center gap-3">
+            <LangSwitch />
+            <Link href="/login" className="btn-primary">{t("Войти")}</Link>
           </div>
         </div>
+      </header>
 
-        <div className="space-y-5">
-          <Card title="Общий прогресс проверок" className="card-glow">
-            <div className="flex items-center gap-5 py-2">
-              <Donut size={130} stroke={14} parts={[
-                { value: progress.ok, color: "#38bdf8" },
-                { value: progress.with_issues, color: "#3b82f6" },
-                { value: progress.needs_check, color: "#64748b" },
-              ]} center={<span className="text-2xl font-semibold">{pct}%</span>} />
-              <div className="flex-1 space-y-2 text-sm">
-                {[["Соответствует", progress.ok, "#38bdf8"], ["С замечаниями", progress.with_issues, "#3b82f6"],
-                  ["Требует проверки", progress.needs_check, "#64748b"]].map(([l, v, c]) => (
-                  <div key={l as string} className="flex items-center gap-2">
-                    <span className="h-2 w-2 rounded-full" style={{ background: c as string }} />
-                    <span className="flex-1 text-muted">{l}</span><span>{fmtNum(v as number)}</span>
+      <main>
+        <section className="relative overflow-hidden">
+          <BuildingArt className="pointer-events-none absolute right-0 top-0 h-full w-[55%] opacity-80" />
+          <div className="relative mx-auto grid max-w-6xl gap-10 px-5 py-20 lg:grid-cols-[1.1fr_0.9fr] lg:py-28">
+            <div>
+              <Badge tone="accent">{t("Для проектных бюро Казахстана")}</Badge>
+              <h1 className="mt-5 text-4xl font-bold leading-[1.1] tracking-tight sm:text-5xl">
+                {t("Каждый чертёж сверяется с расчётом сразу после сохранения")}
+              </h1>
+              <p className="mt-5 max-w-xl text-lg text-muted">
+                {t("CrossCheck AI находит расхождения между чертежами КЖ и расчётом до того, как ошибка дойдёт до стройки. Главный инженер проекта видит всё на одном дашборде.")}
+              </p>
+              <div className="mt-8 flex flex-wrap gap-3">
+                <Link href="/login" className="btn-primary px-5 py-2.5">{t("Войти")} <ArrowRight size={16} /></Link>
+                <Link href="/signup" className="btn px-5 py-2.5">{t("Запросить демо")}</Link>
+              </div>
+            </div>
+            <div className="card card-glow self-center p-5">
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>{t("Пример проверки")}</span><span>КЖ_План_колонн.dxf</span>
+              </div>
+              <div className="mt-4 space-y-2.5">
+                {[["К-3", "армирование 4Ø16 вместо 4Ø20", "crit"], ["К-5", "сечение 400×400 вместо 500×500", "crit"], ["Б-2", "армирование 5Ø22 вместо 4Ø22", "accent"]].map(([el, msg, tone]) => (
+                  <div key={el} className="flex items-center gap-3 rounded-xl border border-line bg-panel2 px-3 py-2.5 text-sm">
+                    <span className={`h-6 w-0.5 rounded ${tone === "crit" ? "bg-crit" : "bg-accent"}`} />
+                    <span className="font-bold">{el}</span>
+                    <span className="min-w-0 flex-1 truncate">{t(msg)}</span>
+                    <Badge tone={tone as "crit" | "accent"}>{tone === "crit" ? t("Критично") : t("Важно")}</Badge>
                   </div>
                 ))}
-                <div className="flex justify-between border-t border-line pt-2 text-muted"><span>Всего элементов</span><span className="text-fg">{fmtNum(progress.total)}</span></div>
               </div>
+              <p className="mt-3 text-xs text-muted">{t("Пример из демо-чертежа: подписи элементов сравниваются с таблицей расчёта.")}</p>
             </div>
-          </Card>
-          <Card title={<span className="flex items-center gap-2">Критические расхождения <span className="rounded-md bg-crit/15 px-1.5 text-xs text-crit">{data.critical_total}</span></span>}
-            action={<MoreLink href="/checks" />}>
-            <div className="space-y-1">
-              {data.critical.slice(0, 5).map((c) => (
-                <Link key={c.id} href={`/drawings/${c.drawing_id}`} className="flex items-center gap-3 rounded-lg px-1 py-2 text-sm hover:bg-panel2">
-                  <span className="h-5 w-0.5 rounded bg-crit" />
-                  <span className="min-w-0 flex-1 truncate">{c.title} <span className="text-muted">· {c.element}</span></span>
-                  <span className="shrink-0 text-xs text-muted">{c.sheet}{c.location && `, ${c.location.replace("Ось ", "оси ")}`}</span>
-                </Link>
-              ))}
-              {!data.critical.length && <Empty>Критичных расхождений нет</Empty>}
+          </div>
+        </section>
+
+        <section className="mx-auto max-w-6xl px-5 py-16">
+          <div className="grid gap-5 md:grid-cols-3">
+            {[["Расчёт и чертёж делают разные люди", "Конструктор считает в одной программе, чертёжник рисует в другой — расхождения легко пропустить."],
+              ["Ошибка всплывает на стройке", "Исправлять арматуру или сечение после заливки бетона — в разы дороже, чем на бумаге."],
+              ["Ручная сверка занимает дни", "ГИП перепроверяет листы вручную, а сроки проекта не ждут."]].map(([title, text]) => (
+              <div key={title} className="card p-5">
+                <h3 className="font-semibold">{t(title)}</h3>
+                <p className="mt-2 text-sm text-muted">{t(text)}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="how" className="mx-auto max-w-6xl scroll-mt-24 px-5 py-16">
+          <h2 className="text-3xl font-bold tracking-tight">{t("Как это работает")}</h2>
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {STEPS.map((s, i) => (
+              <div key={s.title} className="card relative p-5">
+                <span className="absolute right-5 top-5 text-3xl font-bold text-line-strong">{i + 1}</span>
+                <s.icon size={22} className="text-accent2" />
+                <h3 className="mt-4 font-semibold">{t(s.title)}</h3>
+                <p className="mt-2 text-sm text-muted">{t(s.text)}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="features" className="mx-auto max-w-6xl scroll-mt-24 px-5 py-16">
+          <h2 className="text-3xl font-bold tracking-tight">{t("Возможности")}</h2>
+          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {FEATURES.map((f) => (
+              <div key={f.title} className="card p-5">
+                <f.icon size={22} className="text-accent2" />
+                <h3 className="mt-4 font-semibold">{t(f.title)}</h3>
+                <p className="mt-2 text-sm text-muted">{t(f.text)}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section id="audience" className="mx-auto max-w-6xl scroll-mt-24 px-5 py-16">
+          <h2 className="text-3xl font-bold tracking-tight">{t("Для кого")}</h2>
+          <div className="mt-8 grid gap-5 md:grid-cols-2">
+            <div className="card p-6">
+              <Building2 size={22} className="text-accent2" />
+              <h3 className="mt-4 text-lg font-semibold">{t("Проектные бюро")}</h3>
+              <p className="mt-2 text-sm text-muted">{t("Проверка каждого сохранённого чертежа, дашборд ГИПа по всем проектам, история версий и замечаний.")}</p>
             </div>
-          </Card>
-          <Card title="Последние обновления чертежей" action={<MoreLink href="/drawings" />}>
-            <div className="space-y-1">
-              {data.recent_drawings.map((d) => (
-                <Link key={d.id} href={`/drawings/${d.id}`} className="flex items-center gap-3 rounded-lg px-1 py-2 text-sm hover:bg-panel2">
-                  <span className="flex h-8 w-7 items-center justify-center rounded border border-line-strong bg-panel2 text-[8px] font-semibold text-muted">
-                    {d.name.split(".").pop()?.toUpperCase()}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-medium">{d.name}</span>
-                  <span className="hidden truncate text-xs text-muted sm:block">{d.project.name}</span>
-                  <span className="w-12 text-right text-xs text-muted">{fmtClock(d.updated_at)}</span>
-                </Link>
-              ))}
+            <div className="card p-6">
+              <ShieldCheck size={22} className="text-accent2" />
+              <h3 className="mt-4 text-lg font-semibold">{t("Застройщики")}</h3>
+              <p className="mt-2 text-sm text-muted">{t("Независимая проверка проекта перед стройкой: разовая сверка комплекта чертежей с расчётом.")}</p>
             </div>
-          </Card>
-          <Card title="Активность команды" action={<MoreLink href="/team" />}>
-            <div className="space-y-1">
-              {data.activity.map((a) => (
-                <div key={a.id} className="flex items-center gap-3 py-1.5 text-sm">
-                  <span className="relative"><Avatar initials={a.initials} size={30} />
-                    <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-bg bg-ok" /></span>
-                  <span className="w-28 shrink-0 truncate font-medium">{a.actor.split(" ").reverse().map((p, i) => (i ? p[0] + "." : p)).join(" ")}</span>
-                  <span className="min-w-0 flex-1 truncate text-xs text-muted">{a.action}{a.project && ` (${a.project})`}</span>
-                  <span className="text-xs text-muted">{fmtClock(a.created_at)}</span>
-                </div>
-              ))}
+          </div>
+        </section>
+
+        <section id="pricing" className="mx-auto max-w-6xl scroll-mt-24 px-5 py-16">
+          <h2 className="text-3xl font-bold tracking-tight">{t("Тарифы")}</h2>
+          <p className="mt-2 text-sm text-muted">{t("Предварительные цены, уточняются на пилоте.")}</p>
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {PLANS.map((p) => (
+              <div key={p.name} className={`card p-6 ${p.accent ? "card-glow" : ""}`}>
+                <h3 className="text-lg font-semibold">{t(p.name)}</h3>
+                <div className="mt-4 text-3xl font-bold tracking-tight">{t(p.price)}</div>
+                <div className="text-sm text-muted">{t(p.period)}</div>
+                <p className="mt-4 text-sm">{t(p.note)}</p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-5 text-sm text-muted">{t("Для застройщиков — разовая проверка: около 90–100 ₸ за 1 м² проекта.")}</p>
+        </section>
+
+        <section className="mx-auto max-w-6xl px-5 py-16">
+          <div className="card card-glow flex flex-wrap items-center justify-between gap-5 p-8">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight">{t("Попробуйте на своих чертежах")}</h2>
+              <p className="mt-1 text-sm text-muted">{t("Загрузите DWG или DXF и таблицу расчёта — результат через несколько секунд.")}</p>
             </div>
-          </Card>
+            <div className="flex gap-3">
+              <Link href="/signup" className="btn-primary px-5 py-2.5">{t("Запросить демо")}</Link>
+              <Link href="/login" className="btn px-5 py-2.5">{t("Войти")}</Link>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <footer className="border-t border-line">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-muted">
+          <Logo href="/" />
+          <span>© {new Date().getFullYear()} CrossCheck AI · {t("Кызылорда, Казахстан")}</span>
         </div>
-      </div>
+      </footer>
     </div>
   );
 }

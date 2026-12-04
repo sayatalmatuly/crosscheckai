@@ -1,3 +1,4 @@
+"use client";
 // Декоративный «стеклянный» фасад вместо фотографии здания
 export function BuildingArt({ className = "" }: { className?: string }) {
   return (

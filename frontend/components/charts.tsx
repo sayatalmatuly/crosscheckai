@@ -1,4 +1,5 @@
 "use client";
+import { tr } from "@/lib/i18n";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { fmtDate, type SeriesPoint } from "@/lib/api";
 
@@ -23,7 +24,7 @@ export function AreaChart(props: { points: SeriesPoint[]; height?: number }) {
 function Area({ points, height = 170, W }: { points: SeriesPoint[]; height?: number; W: number }) {
   const data = points.filter((p) => p.compliance !== null) as (SeriesPoint & { compliance: number })[];
   const [hover, setHover] = useState<number | null>(null);
-  if (data.length < 2) return <div className="py-10 text-center text-sm text-muted">Недостаточно проверок для графика</div>;
+  if (data.length < 2) return <div className="py-10 text-center text-sm text-muted">{tr("Недостаточно проверок для графика")}</div>;
   const pad = { l: 36, r: 10, t: 10, b: 22 };
   const vals = data.map((d) => d.compliance);
   const lo = Math.max(0, Math.floor((Math.min(...vals) - 5) / 10) * 10);
@@ -113,7 +114,7 @@ function Bars({ points, height = 200, W }: { points: SeriesPoint[]; height?: num
       })}
       {hover !== null && (
         <text x={Math.min(pad.l + hover * bw, W - 150)} y={pad.t + 10} fontSize="11" fill="var(--fg)" pointerEvents="none">
-          {fmtDate(points[hover].date)}: {points[hover].issues} расхожд., крит. {points[hover].critical}
+          {fmtDate(points[hover].date)}: {points[hover].issues} {tr("расхожд., крит.")} {points[hover].critical}
         </text>
       )}
     </svg>

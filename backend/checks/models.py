@@ -5,8 +5,12 @@ from django.utils import timezone
 class Organization(models.Model):
     name = models.CharField("бюро", max_length=200)
     specialization = models.CharField(max_length=200, blank=True)  # «Проектирование · BIM · Конструкции»
-    storage_used_gb = models.FloatField(default=0)
-    storage_total_gb = models.FloatField(default=500)
+    show_name = models.BooleanField(default=True)  # показывать название бюро в интерфейсе
+
+    @property
+    def label(self):
+        """Название для шапок и приветствий: пусто, если скрыто или не задано."""
+        return self.name.strip() if self.show_name else ""
 
     def __str__(self):
         return self.name
@@ -25,7 +29,8 @@ class Profile(models.Model):
     theme = models.CharField(max_length=10, choices=THEMES, default="dark")
     density = models.CharField(max_length=20, choices=DENSITY, default="comfortable")
     animations = models.BooleanField(default=True)
-    is_current = models.BooleanField(default=False)  # без авторизации: «текущий пользователь»
+    is_current = models.BooleanField(default=False)  # демо-режим без входа: «текущий пользователь»
+    auth_id = models.CharField(max_length=64, blank=True, db_index=True)  # id пользователя Supabase (sub)
 
     @property
     def initials(self):
@@ -49,6 +54,9 @@ class Project(models.Model):
     deadline = models.DateField(null=True, blank=True)
     folder = models.CharField(max_length=255, blank=True)  # подпапка в projects/, за которой следит watch
     is_demo = models.BooleanField(default=False)  # заполнен seed_demo, без реальных файлов
+    # Участок на карте: {"parcel": [[lng, lat], ...], "setback": м,
+    #                    "building": {"lng": .., "lat": .., "rotation": градусы}, "drawing_id": id}
+    site = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
@@ -63,7 +71,9 @@ class Drawing(models.Model):
     name = models.CharField(max_length=255)  # имя файла, как его видит инженер
     section = models.CharField(max_length=10, default="КЖ")
     sheet = models.CharField(max_length=50, blank=True)  # ссылка на лист, напр. «КЖ-1»
-    path = models.CharField(max_length=500, blank=True)  # путь к DXF относительно PROJECTS_DIR
+    path = models.CharField(max_length=500, blank=True)  # путь к DXF/PDF относительно PROJECTS_DIR
+    kind = models.CharField(max_length=10, default="dxf")  # dxf (чертёж, в т.ч. из DWG) или pdf (документ)
+    source = models.CharField(max_length=500, blank=True)  # исходный файл (например, .dwg), если отличается
     version_major = models.PositiveIntegerField(default=1)
     version_minor = models.PositiveIntegerField(default=0)
     file_mtime = models.FloatField(default=0)
@@ -94,7 +104,8 @@ class Check(models.Model):
     elements_ok = models.PositiveIntegerField(default=0)
     issues_total = models.PositiveIntegerField(default=0)
     issues_critical = models.PositiveIntegerField(default=0)
-    error = models.TextField(blank=True)
+    error = models.TextField(blank=True)  # файл не прочитан
+    note = models.TextField(blank=True)  # чертёж открыт, но сверка не выполнена (нет расчёта, нет подписей)
 
     class Meta:
         ordering = ["-created_at"]
@@ -107,6 +118,8 @@ class Check(models.Model):
     def result(self):
         if self.error:
             return "error"
+        if self.note:
+            return "nocheck"
         if self.issues_critical:
             return "critical"
         return "warning" if self.issues_total else "ok"

@@ -16,8 +16,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **o):
         oda = S.find_oda()
-        self.stdout.write(f"Слежу за {settings.PROJECTS_DIR} · ODA File Converter: "
-                          f"{oda or 'не найден (DWG не конвертируются)'}")
+        self.stdout.write(f"Слежу за {settings.PROJECTS_DIR} · конвертер DWG: "
+                          f"{S.converter_name(oda) or 'не найден (brew install libredwg)'}")
         seen = None
         while True:
             try:
@@ -27,9 +27,8 @@ class Command(BaseCommand):
                     done = S.scan_all(oda)
                     seen = S.snapshot()
                     for c in done:
-                        self.stdout.write(f"{timezone.localtime():%H:%M:%S} {c.drawing.project.name}/"
-                                          f"{c.drawing.name}: расхождений {c.issues_total}"
-                                          + (f" · {c.error}" if c.error else ""))
+                        state = c.error or c.note or f"расхождений {c.issues_total}"
+                        self.stdout.write(f"{timezone.localtime():%H:%M:%S} {c.drawing.project.name}/{c.drawing.name}: {state}")
             except Exception as e:
                 self.stderr.write(f"ошибка: {e}")
             if o["once"]:

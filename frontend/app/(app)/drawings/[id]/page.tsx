@@ -1,27 +1,49 @@
 "use client";
+import { tr, trServer } from "@/lib/i18n";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, CircleCheck, Clock, ExternalLink, FileText } from "lucide-react";
-import { fmtPct, fmtTime, LEVEL, RESULT, usePoll, type Geometry, type IssueRow, type Result } from "@/lib/api";
+import { apiFetch, fmtPct, fmtTime, LEVEL, RESULT, usePoll, withToken, type Geometry, type IssueRow, type Result } from "@/lib/api";
 import { PlanViewer } from "@/components/PlanViewer";
+import dynamic from "next/dynamic";
+
+const PdfPages = dynamic(() => import("@/components/PdfPages"), { ssr: false });
+const Viewer3D = dynamic(() => import("@/components/Viewer3D").then((m) => m.Viewer3D), { ssr: false });
 import { Badge, Empty, Loading, Offline, Ring, Thumb } from "@/components/ui";
 
 interface DrawingDetail {
   drawing: { id: number; name: string; section: string; sheet: string; version: string; updated_at: string };
   project: { id: number; name: string; stage: string };
-  check: { id: number; created_at: string; version: string; result: Result; compliance: number; elements_ok: number;
-    elements_total: number; issues: number; critical: number; error: string } | null;
+  check: { id: number; created_at: string; version: string; result: Result; compliance: number | null; elements_ok: number;
+    elements_total: number; issues: number; critical: number; error: string; note?: string } | null;
   issues: IssueRow[];
-  history: { id: number; created_at: string; version: string; issues: number; critical: number; compliance: number; result: Result }[];
-  geometry: Geometry;
+  history: { id: number; created_at: string; version: string; issues: number; critical: number; compliance: number | null; result: Result }[];
+  geometry_version: string; has_geometry: boolean; kind: "dxf" | "pdf"; file_url: string;
+  meta: { space?: string; units?: number; truncated?: boolean; source?: string };
+}
+
+/** Геометрия грузится отдельно (может весить мегабайты) и только когда меняется версия чертежа. */
+function useGeometry(id: string, version: string | undefined, enabled: boolean) {
+  const [geo, setGeo] = useState<Geometry | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled || !version) return;
+    let alive = true;
+    apiFetch(`/api/drawings/${id}/geometry`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+      .then((g) => { if (alive) { setGeo(g); setErr(null); } })
+      .catch((e) => { if (alive) setErr(String(e.message || e)); });
+    return () => { alive = false; };
+  }, [id, version, enabled]);
+  return { geo, err };
 }
 
 function plural(n: number) {
   const m10 = n % 10, m100 = n % 100;
-  if (m10 === 1 && m100 !== 11) return "расхождение";
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "расхождения";
-  return "расхождений";
+  if (m10 === 1 && m100 !== 11) return tr("расхождение");
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return tr("расхождения");
+  return tr("расхождений");
 }
 
 function Hatch({ id }: { id: string }) {
@@ -71,8 +93,34 @@ function SectionSketch({ issue }: { issue: IssueRow }) {
       <text x={cx} y={r.y - 19} textAnchor="middle" fontSize="11" fill="var(--fg)">{src.b}</text>
       <line x1={r.x + r.w + 14} y1={r.y} x2={r.x + r.w + 14} y2={r.y + r.h} stroke="var(--fg)" strokeOpacity=".7" />
       <text x={r.x + r.w + 19} y={cy} fontSize="11" fill="var(--fg)" transform={`rotate(-90 ${r.x + r.w + 19} ${cy})`} textAnchor="middle">{src.h}</text>
-      {other && <text x={6} y={H - 8} fontSize="10" fill="#60a5fa">пунктир — по расчёту {other.b}×{other.h}{other.n ? `, ${other.n}Ø${other.d}` : ""}</text>}
+      {other && <text x={6} y={H - 8} fontSize="10" fill="#60a5fa">{tr("пунктир — по расчёту")} {other.b}×{other.h}{other.n ? `, ${other.n}Ø${other.d}` : ""}</text>}
     </svg>
+  );
+}
+
+function PdfView({ data }: { data: DrawingDetail }) {
+  const router = useRouter();
+  const src = withToken(data.file_url);
+  return (
+    <div className="space-y-4">
+      <nav className="flex flex-wrap items-center gap-2 text-sm text-muted">
+        <button onClick={() => router.back()} className="mr-1 hover:text-fg" aria-label={tr(tr("Назад"))}><ChevronLeft size={18} /></button>
+        <Link href="/projects" className="hover:text-fg">{tr("Проекты")}</Link><ChevronRight size={14} />
+        <Link href={`/projects/${data.project.id}`} className="hover:text-fg">{data.project.name}</Link><ChevronRight size={14} />
+        <span className="font-semibold text-fg">{data.drawing.name}</span>
+      </nav>
+      <section className="card flex items-center gap-3 p-4">
+        <FileText size={22} className="text-accent2" />
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-lg font-bold">{data.drawing.name}</h1>
+          <div className="text-sm text-muted">{tr("PDF показывается как документ: автоматическая сверка работает с DWG/DXF.")}</div>
+        </div>
+        <a href={src} target="_blank" rel="noreferrer" className="btn"><ExternalLink size={15} /> {tr("Открыть отдельно")}</a>
+      </section>
+      <section className="card overflow-hidden p-0">
+        <PdfPages url={data.file_url} />
+      </section>
+    </div>
   );
 }
 
@@ -83,6 +131,8 @@ export default function DrawingPage() {
   const checkId = search.get("check");
   const { data, error } = usePoll<DrawingDetail>(`/api/drawings/${id}${checkId ? `?check=${checkId}` : ""}`, 3000);
   const [tab, setTab] = useState<"all" | "remarks" | "history">("all");
+  const [view, setView] = useState<"2d" | "3d">("2d");
+  const { geo, err: geoErr } = useGeometry(id, data?.geometry_version, Boolean(data?.has_geometry));
   const [selected, setSelected] = useState<number | null>(null);
 
   useEffect(() => {
@@ -91,6 +141,7 @@ export default function DrawingPage() {
   }, [data, selected]);
 
   if (!data) return <><Offline message={error} /><Loading /></>;
+  if (data.kind === "pdf") return <PdfView data={data} />;
   const { drawing, project, check, issues } = data;
   const remarks = issues.filter((i) => i.level !== "critical");
   const list = tab === "remarks" ? remarks : issues;
@@ -100,8 +151,8 @@ export default function DrawingPage() {
     <div className="space-y-4">
       <Offline message={error} />
       <nav className="flex flex-wrap items-center gap-2 text-sm text-muted">
-        <button onClick={() => router.back()} className="mr-1 hover:text-fg" aria-label="Назад"><ChevronLeft size={18} /></button>
-        <Link href="/projects" className="hover:text-fg">Проекты</Link><ChevronRight size={14} />
+        <button onClick={() => router.back()} className="mr-1 hover:text-fg" aria-label={tr(tr("Назад"))}><ChevronLeft size={18} /></button>
+        <Link href="/projects" className="hover:text-fg">{tr("Проекты")}</Link><ChevronRight size={14} />
         <Link href={`/projects/${project.id}`} className="hover:text-fg">{project.name}</Link><ChevronRight size={14} />
         <span>{drawing.section}</span><ChevronRight size={14} />
         <span className="font-semibold text-fg">{drawing.name}</span>
@@ -111,11 +162,11 @@ export default function DrawingPage() {
         <section className="card flex flex-wrap items-center gap-4 p-4">
           <Thumb seed={project.id} className="h-16 w-20" />
           <div className="min-w-0 flex-1">
-            <h1 className="whitespace-nowrap text-xl font-semibold">{project.name}</h1>
-            <div className="mt-1 text-sm text-muted">Раздел: {drawing.section} · {drawing.sheet} · {project.stage}</div>
+            <h1 className="truncate text-xl font-bold" title={project.name}>{project.name}</h1>
+            <div className="mt-1 text-sm text-muted">{tr("Раздел:")} {drawing.section} · {drawing.sheet} · {tr(project.stage)}</div>
           </div>
           <label className="card flex items-center gap-2 px-3 py-2">
-            <span className="text-xs text-muted">Версия</span>
+            <span className="text-xs text-muted">{tr("Версия")}</span>
             <select className="bg-transparent text-lg font-semibold outline-none" value={check?.id ?? ""}
               onChange={(e) => {
                 const first = data.history[0]?.id;
@@ -128,20 +179,20 @@ export default function DrawingPage() {
           </label>
           <div className="card flex items-center gap-3 px-3 py-2">
             <Clock size={18} className="text-muted" />
-            <div><div className="text-xs text-muted">Обновлено</div><div className="text-sm">{fmtTime(drawing.updated_at)}</div></div>
+            <div><div className="text-xs text-muted">{tr("Обновлено")}</div><div className="text-sm">{fmtTime(drawing.updated_at)}</div></div>
           </div>
         </section>
         <section className={`card flex items-center gap-4 p-4 ${check?.critical ? "card-glow" : ""}`}>
-          {check?.error ? <AlertTriangle className="text-warn" size={30} /> : <CircleCheck className={issues.length ? "text-accent2" : "text-ok"} size={30} />}
+          {check?.error || check?.note ? <AlertTriangle className="text-warn" size={30} /> : <CircleCheck className={issues.length ? "text-accent2" : "text-ok"} size={30} />}
           <div className="flex-1">
-            <div className="font-semibold">{!check ? "Проверки ещё не было" : check.error ? "Ошибка проверки" : "Проверка завершена"}</div>
+            <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : check.note ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
             <div className="text-sm text-muted">
-              {check?.error ? check.error : check ? (issues.length
-                ? <>Обнаружено <span className="rounded bg-accent px-1.5 text-white">{issues.length}</span> {plural(issues.length)}</>
-                : "Расхождений с расчётом нет") : "Сохраните чертёж в папку проекта"}
+              {check?.error ? check.error : check?.note ? trServer(check.note) : check ? (issues.length
+                ? <>{tr("Обнаружено")} <span className="rounded bg-accent px-1.5 font-bold text-white">{issues.length}</span> {plural(issues.length)}</>
+                : tr("Расхождений с расчётом нет")) : tr("Сохраните чертёж в папку проекта")}
             </div>
           </div>
-          <Ring value={check?.compliance ?? 0} size={72} label={fmtPct(check?.compliance)} sub="Соответствие" />
+          <Ring value={check?.compliance ?? 0} size={72} label={fmtPct(check?.compliance)} sub={tr(tr("Соответствие"))} />
         </section>
       </div>
 
@@ -151,14 +202,31 @@ export default function DrawingPage() {
             <div className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-panel2 px-3 py-2 text-sm">
               <FileText size={16} className="text-muted" /> {drawing.name}
             </div>
+            <div className="flex rounded-xl border border-line bg-panel2 p-1 text-sm">
+              {(["2d", "3d"] as const).map((v) => (
+                <button key={v} onClick={() => setView(v)}
+                  className={`rounded-lg px-3 py-1 ${view === v ? "bg-accent/25 text-fg" : "text-muted hover:text-fg"}`}>{v.toUpperCase()}</button>
+              ))}
+            </div>
             <span className="rounded-xl border border-line bg-panel2 px-3 py-2 text-sm">{check?.version ?? drawing.version}</span>
           </div>
-          <div className="flex-1"><PlanViewer geometry={data.geometry} issues={issues} selected={selected} onSelect={setSelected} /></div>
+          <div className="flex-1">
+            {!data.has_geometry ? (
+              <div className="flex h-full min-h-[460px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-6 text-center text-sm text-muted">
+                <AlertTriangle size={26} className="text-warn" />
+                <div className="font-semibold text-fg">{check?.error ? tr("Чертёж не удалось прочитать") : tr("Чертёж ещё не прочитан")}</div>
+                <div className="max-w-md">{check?.error || tr("Проверка запустится автоматически после сохранения файла.")}</div>
+              </div>
+            ) : !geo ? <Loading label={geoErr ? tr("Не удалось загрузить чертёж: {e}", { e: geoErr }) : tr("Загружаю чертёж…")} />
+              : view === "2d"
+              ? <PlanViewer geometry={geo} issues={issues} selected={selected} onSelect={setSelected} />
+              : <Viewer3D geometry={geo} issues={issues} selected={selected} onSelect={setSelected} />}
+          </div>
         </section>
 
         <section className="card flex max-h-[680px] flex-col">
           <div className="flex gap-4 border-b border-line px-4 pt-3 text-sm">
-            {([["all", "Расхождения", issues.length], ["remarks", "Замечания", remarks.length], ["history", "История", null]] as const).map(([k, l, n]) => (
+            {([["all", tr("Расхождения"), issues.length], ["remarks", tr("Замечания"), remarks.length], ["history", tr("История"), null]] as const).map(([k, l, n]) => (
               <button key={k} onClick={() => setTab(k)}
                 className={`-mb-px flex items-center gap-1.5 border-b-2 pb-2.5 ${tab === k ? "border-accent text-fg" : "border-transparent text-muted hover:text-fg"}`}>
                 {l}{n !== null && <span className={`rounded-full px-1.5 text-xs ${tab === k ? "bg-accent text-white" : "bg-line"}`}>{n}</span>}
@@ -169,8 +237,8 @@ export default function DrawingPage() {
             {tab === "history" ? data.history.map((h) => (
               <Link key={h.id} href={`/drawings/${id}?check=${h.id}`}
                 className={`block rounded-xl border px-3 py-2.5 text-sm transition hover:border-accent/50 ${h.id === check?.id ? "border-accent/50 bg-accent/10" : "border-line bg-panel2"}`}>
-                <div className="flex items-center justify-between"><span className="font-medium">{h.version}</span><Badge tone={RESULT[h.result].tone}>{RESULT[h.result].label}</Badge></div>
-                <div className="mt-1 text-xs text-muted">{fmtTime(h.created_at)} · расхождений {h.issues} · {fmtPct(h.compliance)}</div>
+                <div className="flex items-center justify-between"><span className="font-medium">{h.version}</span><Badge tone={RESULT[h.result].tone}>{tr(RESULT[h.result].label)}</Badge></div>
+                <div className="mt-1 text-xs text-muted">{fmtTime(h.created_at)} {tr("· расхождений")} {h.issues} · {fmtPct(h.compliance)}</div>
               </Link>
             )) : list.map((i) => (
               <button key={i.number} onClick={() => setSelected(i.number)}
@@ -179,13 +247,13 @@ export default function DrawingPage() {
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ring-4 ${i.level === "critical" ? "bg-crit ring-crit/20" : "bg-accent ring-accent/20"}`} />
                 <span className="w-4 shrink-0 text-sm font-semibold">{i.number}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-medium leading-tight">{i.title}</span>
-                  <span className="mt-0.5 block text-[11px] text-muted">{i.element} · {i.location || "нет на чертеже"} · {i.sheet}</span>
+                  <span className="block text-[13px] font-semibold leading-tight">{trServer(i.title)}</span>
+                  <span className="mt-0.5 block text-[11px] text-muted">{i.element} · {trServer(i.location) || tr("нет на чертеже")} · {i.sheet}</span>
                 </span>
-                <Badge tone={LEVEL[i.level].tone}>{LEVEL[i.level].label}</Badge>
+                <Badge tone={LEVEL[i.level].tone}>{tr(LEVEL[i.level].label)}</Badge>
               </button>
             ))}
-            {tab !== "history" && !list.length && <Empty>{check ? "Расхождений нет — чертёж соответствует расчёту" : "Нет данных"}</Empty>}
+            {tab !== "history" && !list.length && <Empty>{check?.error ? tr("Файл не прочитан") : check?.note ? tr("Сверка не выполнялась") : check ? tr("Расхождений нет — чертёж соответствует расчёту") : tr("Нет данных")}</Empty>}
           </div>
         </section>
 
@@ -193,38 +261,39 @@ export default function DrawingPage() {
           {sel ? (
             <>
               <div className="flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Расхождение №{sel.number}</h2>
-                <Link href={`/projects/${project.id}`} className="text-muted hover:text-fg" title="К проекту"><ExternalLink size={16} /></Link>
+                <h2 className="text-lg font-bold">{tr("Расхождение №")}{sel.number}</h2>
+                <Link href={`/projects/${project.id}`} className="text-muted hover:text-fg" title={tr("К проекту")}><ExternalLink size={16} /></Link>
               </div>
-              <div className="mt-2"><Badge tone={LEVEL[sel.level].tone}>{LEVEL[sel.level].label}</Badge></div>
+              <div className="mt-2"><Badge tone={LEVEL[sel.level].tone}>{tr(LEVEL[sel.level].label)}</Badge></div>
               <dl className="mt-4 space-y-2.5 text-sm">
-                {[["Тип", sel.title], ["Элемент", sel.element], ["Местоположение", sel.location || "нет на чертеже"],
-                  ["Раздел", drawing.section], ["Ссылка", sel.sheet]].map(([k, v]) => (
+                {[[tr("Тип"), trServer(sel.title)], [tr("Элемент"), sel.element], [tr("Местоположение"), trServer(sel.location) || tr("нет на чертеже")],
+                  [tr("Раздел"), drawing.section], [tr("Ссылка"), sel.sheet]].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3"><dt className="text-muted">{k}</dt><dd className="text-right">{v}</dd></div>
                 ))}
               </dl>
               <div className="mt-4 rounded-xl border border-line bg-panel2 p-3">
-                <div className="mb-2 text-sm font-medium">Сравнение</div>
+                <div className="mb-2 text-sm font-medium">{tr("Сравнение")}</div>
                 <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-lg border border-line p-2"><div className="text-muted">На чертеже</div>
+                  <div className="rounded-lg border border-line p-2"><div className="text-muted">{tr("На чертеже")}</div>
                     <div className="mt-2 flex items-center gap-2 text-sm"><Hatch id="h1" />{sel.drawing_value}</div></div>
-                  <div className="rounded-lg border border-line p-2"><div className="text-muted">В расчёте</div>
+                  <div className="rounded-lg border border-line p-2"><div className="text-muted">{tr("В расчёте")}</div>
                     <div className="mt-2 flex items-center gap-2 text-sm"><Hatch id="h2" />{sel.calc_value}</div></div>
                 </div>
               </div>
               <div className="mt-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm">
-                <div className="text-xs text-muted">Что исправить</div>
-                <div className="mt-1">{sel.fix}</div>
+                <div className="text-xs text-muted">{tr("Что исправить")}</div>
+                <div className="mt-1 font-semibold">{trServer(sel.fix)}</div>
               </div>
               <div className="mt-3 flex-1 rounded-xl border border-line bg-panel2 p-3">
-                <div className="mb-1 text-sm font-medium">Фрагмент</div>
+                <div className="mb-1 text-sm font-medium">{tr("Фрагмент")}</div>
                 <SectionSketch issue={sel} />
               </div>
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-sm text-muted">
-              <CircleCheck size={36} className="text-ok" />
-              {check ? "Все элементы чертежа совпадают с расчётом" : "Ожидает первой проверки"}
+              {check?.error || check?.note ? <AlertTriangle size={36} className="text-warn" /> : <CircleCheck size={36} className="text-ok" />}
+              <span className="max-w-[240px]">{check?.error || trServer(check?.note) || (check ? tr("Все элементы чертежа совпадают с расчётом") : tr("Ожидает первой проверки"))}</span>
+              {check?.note && <span className="max-w-[240px] text-xs">{tr("Положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».")}</span>}
             </div>
           )}
         </section>

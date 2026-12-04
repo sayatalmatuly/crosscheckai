@@ -1,4 +1,5 @@
 "use client";
+import { tr } from "@/lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Hand, Layers, Maximize, Minus, MousePointer2, Pencil, Plus, Ruler, Scan, Square } from "lucide-react";
 import type { Geometry, IssueRow } from "@/lib/api";
@@ -81,6 +82,23 @@ export function PlanViewer({ geometry, issues, selected, onSelect }:
     return [...s].sort();
   }, [geometry]);
   const show = (layer: string) => !hidden.has(layer);
+
+  // все примитивы слоя — один <path>: тысячи линий реального чертежа рисуются быстро
+  const layerPaths = useMemo(() => {
+    const acc = new Map<string, { d: string[]; fill: string[] }>();
+    const get = (l: string) => { let v = acc.get(l); if (!v) { v = { d: [], fill: [] }; acc.set(l, v); } return v; };
+    for (const [x1, y1, x2, y2, layer] of geometry.lines ?? []) get(layer).d.push(`M${x1} ${-y1}L${x2} ${-y2}`);
+    for (const p of geometry.polys ?? []) {
+      if (p.points.length < 2) continue;
+      const seg = "M" + p.points.map(([x, y]) => `${x} ${-y}`).join("L") + (p.closed ? "Z" : "");
+      const v = get(p.layer);
+      v.d.push(seg);
+      if (p.closed && LAYER_STYLE(p.layer).fill) v.fill.push(seg);
+    }
+    for (const [x, y, r, layer] of geometry.circles ?? [])
+      get(layer).d.push(`M${x - r} ${-y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`);
+    return [...acc.entries()].map(([layer, v]) => ({ layer, d: v.d.join(""), fill: v.fill.join("") }));
+  }, [geometry]);
   const sel = issues.find((i) => i.number === selected);
 
   const toggleFull = () => {
@@ -91,9 +109,9 @@ export function PlanViewer({ geometry, issues, selected, onSelect }:
   return (
     <div className="relative flex h-full min-h-[460px] flex-col">
       <div className="absolute right-3 top-3 z-10 flex gap-1">
-        <button className="btn px-2" title="Слои" onClick={() => setLayersOpen((o) => !o)}><Layers size={15} /></button>
-        <button className="btn px-2" title="Вписать" onClick={() => setVb(fit)}><Scan size={15} /></button>
-        <button className="btn px-2" title="Во весь экран" onClick={toggleFull}><Maximize size={15} /></button>
+        <button className="btn px-2" title={tr(tr("Слои"))} onClick={() => setLayersOpen((o) => !o)}><Layers size={15} /></button>
+        <button className="btn px-2" title={tr(tr("Вписать"))} onClick={() => setVb(fit)}><Scan size={15} /></button>
+        <button className="btn px-2" title={tr(tr("Во весь экран"))} onClick={toggleFull}><Maximize size={15} /></button>
       </div>
       {layersOpen && (
         <div className="card absolute right-3 top-14 z-20 max-h-72 w-56 overflow-auto p-2 text-sm">
@@ -121,24 +139,20 @@ export function PlanViewer({ geometry, issues, selected, onSelect }:
               <line x1="0" y1="0" x2="0" y2="8" stroke="var(--plan-line)" strokeOpacity=".35" strokeWidth="2" />
             </pattern>
           </defs>
-          {geometry.lines?.map(([x1, y1, x2, y2, layer], i) => show(layer) && (() => {
-            const s = LAYER_STYLE(layer);
-            return <line key={`l${i}`} x1={x1} y1={-y1} x2={x2} y2={-y2} stroke={s.stroke} strokeWidth={s.width}
-              strokeDasharray={s.dash} opacity={s.opacity} vectorEffect="non-scaling-stroke" />;
+          {layerPaths.map(({ layer, d, fill }) => show(layer) && (() => {
+            const st = LAYER_STYLE(layer);
+            return (
+              <g key={layer} opacity={st.opacity}>
+                {fill && <path d={fill} fill={st.fill} stroke="none" />}
+                <path d={d} fill="none" stroke={st.stroke} strokeWidth={st.width} strokeDasharray={st.dash}
+                  vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+              </g>
+            );
           })())}
-          {geometry.polys?.map((p, i) => show(p.layer) && (() => {
-            const s = LAYER_STYLE(p.layer);
-            const pts = p.points.map(([x, y]) => `${x},${-y}`).join(" ");
-            return p.closed
-              ? <polygon key={`p${i}`} points={pts} fill={s.fill ?? "none"} stroke={s.stroke} strokeWidth={s.width} opacity={s.opacity} vectorEffect="non-scaling-stroke" />
-              : <polyline key={`p${i}`} points={pts} fill="none" stroke={s.stroke} strokeWidth={s.width} opacity={s.opacity} vectorEffect="non-scaling-stroke" />;
-          })())}
-          {geometry.circles?.map(([x, y, r, layer], i) => show(layer) && (
-            <circle key={`c${i}`} cx={x} cy={-y} r={r} fill="none" stroke="var(--plan-line)" strokeOpacity=".7" strokeWidth={1} vectorEffect="non-scaling-stroke" />
-          ))}
           {geometry.texts?.map(([x, y, h, text, layer], i) => show(layer) && (() => {
             const axis = /ОС|AXIS|GRID/i.test(layer);
             if (h / upp < 3.5) return null; // как в CAD: мелкие подписи видны при увеличении
+            if (x < view.x - h * 40 || x > view.x + view.w || -y < view.y - h || -y > view.y + view.h + h) return null;
             const fs = h;
             return <text key={`t${i}`} x={x} y={-y} fontSize={fs} fill={axis ? "var(--fg)" : "var(--muted)"}
               textAnchor={axis ? "middle" : "start"} dominantBaseline={axis ? "central" : "auto"}>{text}</text>;
@@ -164,31 +178,38 @@ export function PlanViewer({ geometry, issues, selected, onSelect }:
             );
           })}
         </svg>
-        {!geometry.lines?.length && !geometry.polys?.length && (
-          <div className="absolute inset-0 flex items-center justify-center text-sm text-muted">Геометрия чертежа недоступна</div>
+        {!geometry.lines?.length && !geometry.polys?.length && !geometry.circles?.length && (
+          <div className="absolute inset-0 flex items-center justify-center px-6 text-center text-sm text-muted">
+            {tr("В чертеже нет линий для отображения")}
+          </div>
+        )}
+        {geometry.truncated && (
+          <div className="absolute bottom-3 left-3 rounded-md border border-warn/40 bg-bg/85 px-2.5 py-1 text-[11px] text-warn">
+            {tr("Чертёж очень большой: показана часть элементов")}
+          </div>
         )}
         {sel && sel.x === null && (
           <div className="absolute left-3 top-3 rounded-lg border border-crit/40 bg-bg/80 px-3 py-1.5 text-xs text-crit">
-            №{sel.number} {sel.element}: элемента нет на чертеже — показать нечего
+            №{sel.number} {sel.element}: {tr("элемента нет на чертеже — показать нечего")}
           </div>
         )}
       </div>
       <div className="mt-3 flex items-center justify-between gap-2">
         <div className="flex gap-1 rounded-xl border border-line bg-panel2 p-1">
-          {[["hand", Hand, "Перемещение"], ["pointer", MousePointer2, "Выбор"]].map(([k, Icon, t]) => {
+          {[["hand", Hand, tr("Перемещение")], ["pointer", MousePointer2, tr("Выбор")]].map(([k, Icon, t]) => {
             const I = Icon as typeof Hand;
             return <button key={k as string} title={t as string} onClick={() => setTool(k as "hand" | "pointer")}
               className={`rounded-lg p-1.5 ${tool === k ? "bg-accent/25 text-fg" : "text-muted hover:text-fg"}`}><I size={16} /></button>;
           })}
           {[Pencil, Square, Ruler].map((I, i) => (
-            <button key={i} disabled title="Пометки на чертеже — в разработке" className="cursor-not-allowed rounded-lg p-1.5 text-muted/50"><I size={16} /></button>
+            <button key={i} disabled title={tr(tr("Пометки на чертеже — в разработке"))} className="cursor-not-allowed rounded-lg p-1.5 text-muted/50"><I size={16} /></button>
           ))}
-          <button title="Слои" onClick={() => setLayersOpen((o) => !o)} className="rounded-lg p-1.5 text-muted hover:text-fg"><Layers size={16} /></button>
+          <button title={tr(tr("Слои"))} onClick={() => setLayersOpen((o) => !o)} className="rounded-lg p-1.5 text-muted hover:text-fg"><Layers size={16} /></button>
         </div>
         <div className="flex items-center gap-1 rounded-xl border border-line bg-panel2 p-1 text-sm">
-          <button className="rounded-lg p-1.5 text-muted hover:text-fg" onClick={() => zoomAt(1.25)} aria-label="Уменьшить"><Minus size={16} /></button>
+          <button className="rounded-lg p-1.5 text-muted hover:text-fg" onClick={() => zoomAt(1.25)} aria-label={tr(tr("Уменьшить"))}><Minus size={16} /></button>
           <span className="w-12 text-center tabular-nums">{zoomPct}%</span>
-          <button className="rounded-lg p-1.5 text-muted hover:text-fg" onClick={() => zoomAt(0.8)} aria-label="Увеличить"><Plus size={16} /></button>
+          <button className="rounded-lg p-1.5 text-muted hover:text-fg" onClick={() => zoomAt(0.8)} aria-label={tr(tr("Увеличить"))}><Plus size={16} /></button>
         </div>
       </div>
     </div>

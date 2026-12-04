@@ -24,7 +24,6 @@ SECTION, REBAR, MISSING_DWG, MISSING_CALC = "section", "rebar", "missing_on_draw
 _LAT2CYR = str.maketrans({"K": "К", "B": "Б"})
 AXIS_LAYER = re.compile(r"ОС|AXIS|GRID", re.I)
 BEAM_LAYER = re.compile(r"БАЛ|BEAM", re.I)
-MAX_PRIMITIVES = 20000  # чтобы огромный чертёж не раздувал ответ API
 
 
 def norm(name):
@@ -38,13 +37,16 @@ def kind_of(name):
 # ---------------------------------------------------------------- чертёж
 
 def _text_entities(msp):
-    """(текст, x, y, высота, слой) для TEXT, MTEXT и атрибутов блоков."""
+    """(текст, x, y, высота, слой) для TEXT, MTEXT и атрибутов блоков (без раскрытия блоков)."""
     for e in msp.query("TEXT MTEXT"):
-        if e.dxftype() == "MTEXT":
-            text, h, p = e.plain_text(), e.dxf.get("char_height", 250), e.dxf.insert
-        else:
-            # у выровненного текста (по центру и т.п.) точка привязки — align_point
-            text, h, p = e.dxf.text, e.dxf.get("height", 250), e.get_placement()[1]
+        try:
+            if e.dxftype() == "MTEXT":
+                text, h, p = e.plain_text(), e.dxf.get("char_height", 250), e.dxf.insert
+            else:
+                # у выровненного текста (по центру и т.п.) точка привязки — align_point
+                text, h, p = e.dxf.text, e.dxf.get("height", 250), e.get_placement()[1]
+        except Exception:
+            continue
         yield text or "", p.x, p.y, h, e.dxf.layer
     for ins in msp.query("INSERT"):
         for a in ins.attribs:
@@ -52,28 +54,66 @@ def _text_entities(msp):
             yield a.dxf.text or "", p.x, p.y, a.dxf.get("height", 250), a.dxf.layer
 
 
-def _geometry(msp):
-    geo = {"lines": [], "polys": [], "circles": [], "texts": []}
-    n = 0
-    for e in msp:
-        if n >= MAX_PRIMITIVES:
+CURVES = {"LWPOLYLINE", "POLYLINE", "ARC", "ELLIPSE", "SPLINE"}
+MAX_VERTICES = 400_000  # защита от гигантских чертежей: остальное не рисуем, флаг truncated
+
+
+def _drawing_space(doc):
+    """Пространство модели, а если оно пустое — самый наполненный лист (paper space)."""
+    msp = doc.modelspace()
+    if len(msp) >= 5:
+        return msp, "model"
+    best = max((lay for lay in doc.layouts if not lay.is_modelspace), key=len, default=None)
+    return (best, f"лист «{best.name}»") if best is not None and len(best) > len(msp) else (msp, "model")
+
+
+def _unit_tolerance(doc):
+    """Точность упрощения дуг/сплайнов в единицах чертежа (≈2 см)."""
+    units = doc.header.get("$INSUNITS", 4)
+    return {1: 0.8, 2: 0.07, 4: 20.0, 5: 2.0, 6: 0.02}.get(units, 20.0)
+
+
+def _geometry(doc, space):
+    """Плоские примитивы для просмотра: блоки раскрываются с учётом вставки, кривые — в ломаные."""
+    from ezdxf import disassemble, path as ezpath
+
+    tol = _unit_tolerance(doc)
+    lines, polys, circles, texts = [], [], [], []
+    vertices = 0
+    truncated = False
+    for e in disassemble.recursive_decompose(space):
+        if vertices > MAX_VERTICES:
+            truncated = True
             break
         t = e.dxftype()
-        layer = e.dxf.get("layer", "0")
-        if t == "LINE":
-            s, f = e.dxf.start, e.dxf.end
-            geo["lines"].append([round(s.x), round(s.y), round(f.x), round(f.y), layer])
-        elif t == "LWPOLYLINE":
-            pts = [[round(x), round(y)] for x, y in e.get_points("xy")]
-            geo["polys"].append({"points": pts, "closed": bool(e.closed), "layer": layer})
-        elif t == "CIRCLE":
-            c = e.dxf.center
-            geo["circles"].append([round(c.x), round(c.y), round(e.dxf.radius), layer])
-        else:
-            continue
-        n += 1
-    for text, x, y, h, layer in _text_entities(msp):
-        geo["texts"].append([round(x), round(y), round(h), text, layer])
+        try:
+            layer = e.dxf.get("layer", "0")
+            if t == "LINE":
+                s, f = e.dxf.start, e.dxf.end
+                lines.append([s.x, s.y, f.x, f.y, layer]); vertices += 2
+            elif t == "CIRCLE":
+                c = e.dxf.center
+                circles.append([c.x, c.y, e.dxf.radius, layer]); vertices += 1
+            elif t in CURVES:
+                pts = [(v.x, v.y) for v in ezpath.make_path(e).flattening(tol)]
+                if len(pts) >= 2:
+                    closed = bool(getattr(e, "closed", False) or getattr(e, "is_closed", False)) or (
+                        len(pts) > 2 and pts[0] == pts[-1])
+                    polys.append({"points": pts, "closed": closed, "layer": layer}); vertices += len(pts)
+            elif t in ("TEXT", "MTEXT"):
+                if t == "MTEXT":
+                    text, h, p = e.plain_text(), e.dxf.get("char_height", 250), e.dxf.insert
+                else:
+                    text, h, p = e.dxf.text, e.dxf.get("height", 250), e.get_placement()[1]
+                if text and text.strip():
+                    texts.append([p.x, p.y, h, text.strip()[:200], layer]); vertices += 1
+        except Exception:
+            continue  # битый примитив не должен ронять весь чертёж
+    return dict(lines=lines, polys=polys, circles=circles, texts=texts, truncated=truncated)
+
+
+def _robust_bounds(geo):
+    """Рамка чертежа без «улетевших» объектов: 1–99 перцентили координат с запасом."""
     xs, ys = [], []
     for x1, y1, x2, y2, _ in geo["lines"]:
         xs += [x1, x2]; ys += [y1, y2]
@@ -81,9 +121,36 @@ def _geometry(msp):
         xs += [q[0] for q in p["points"]]; ys += [q[1] for q in p["points"]]
     for x, y, r, _ in geo["circles"]:
         xs += [x - r, x + r]; ys += [y - r, y + r]
-    for x, y, h, text, _ in geo["texts"]:
-        xs += [x, x + h * 0.6 * len(text)]; ys += [y, y + h]
-    geo["bounds"] = [min(xs), min(ys), max(xs), max(ys)] if xs else [0, 0, 1000, 1000]
+    if not xs:
+        for x, y, h, text, _ in geo["texts"]:
+            xs += [x, x + h * 0.6 * len(text)]; ys += [y, y + h]
+    if not xs:
+        return [0, 0, 1000, 1000]
+    xs.sort(); ys.sort()
+    n = len(xs)
+    if n < 200:
+        x0, x1, y0, y1 = xs[0], xs[-1], ys[0], ys[-1]
+    else:
+        lo, hi = int(n * 0.01), int(n * 0.99) - 1
+        x0, x1, y0, y1 = xs[lo], xs[hi], ys[lo], ys[hi]
+        px, py = (x1 - x0) * 0.08 or 1, (y1 - y0) * 0.08 or 1
+        x0, x1, y0, y1 = max(xs[0], x0 - px), min(xs[-1], x1 + px), max(ys[0], y0 - py), min(ys[-1], y1 + py)
+    return [x0, y0, x1, y1]
+
+
+def _round_geometry(geo):
+    """Округление координат под масштаб чертежа (меньше JSON без потери видимой точности)."""
+    x0, y0, x1, y1 = geo["bounds"]
+    span = max(x1 - x0, y1 - y0, 1e-9)
+    nd = 0 if span > 2000 else 1 if span > 200 else 2 if span > 20 else 3
+    r = (lambda v: int(round(v))) if nd == 0 else (lambda v: round(v, nd))
+    geo["lines"] = [[r(a), r(b), r(c), r(d), l] for a, b, c, d, l in geo["lines"]]
+    for p in geo["polys"]:
+        pts = [[r(x), r(y)] for x, y in p["points"]]
+        p["points"] = [q for i, q in enumerate(pts) if i == 0 or q != pts[i - 1]]  # без повторов
+    geo["circles"] = [[r(x), r(y), r(rr) or 1, l] for x, y, rr, l in geo["circles"]]
+    geo["texts"] = [[r(x), r(y), r(h) or 1, t, l] for x, y, h, t, l in geo["texts"]]
+    geo["bounds"] = [r(v) for v in geo["bounds"]]
     return geo
 
 
@@ -143,21 +210,35 @@ def _anchor(item, geo):
     return best or (x, y)
 
 
+def load_dxf(path):
+    """Открыть DXF; повреждённый файл (часто после конвертации DWG) — через режим восстановления."""
+    try:
+        return ezdxf.readfile(str(path))
+    except Exception:
+        from ezdxf import recover
+        doc, _auditor = recover.readfile(str(path))
+        return doc
+
+
 def read_drawing(path):
     """Возвращает (элементы, геометрия). Элемент: name, type, b, h, n, d, x, y."""
-    doc = ezdxf.readfile(str(path))
-    msp = doc.modelspace()
-    geo = _geometry(msp)
+    doc = load_dxf(path)
+    space, space_name = _drawing_space(doc)
+    geo = _geometry(doc, space)
+    geo["bounds"] = _robust_bounds(geo)
+    geo["space"] = space_name
+    geo["units"] = doc.header.get("$INSUNITS", 0)
     geo["axes"] = _axes(geo)
     items = {}
-    for text, x, y, _h, _layer in _text_entities(msp):
+    for text, x, y, _h, _layer in list(_text_entities(space)) + [(t[3], t[0], t[1], t[2], t[4]) for t in geo["texts"]]:
         for m in LABEL.finditer(text):
             name, b, h, n, d = m.groups()
             name = re.sub(r"\s+", "", name)
-            items[norm(name)] = dict(name=name, type=kind_of(name), b=int(b), h=int(h),
-                                     n=int(n), d=int(d), lx=x, ly=y)
+            items.setdefault(norm(name), dict(name=name, type=kind_of(name), b=int(b), h=int(h),
+                                              n=int(n), d=int(d), lx=x, ly=y))
     for it in items.values():
         it["x"], it["y"] = _anchor(it, geo)
+    _round_geometry(geo)
     return items, geo
 
 
@@ -189,10 +270,23 @@ def _rows_xlsx(path):
         wb.close()
 
 
+def _rows_xls(path):
+    """Старый Excel (.xls): первый лист, первая строка — заголовки."""
+    import xlrd
+
+    sh = xlrd.open_workbook(str(path)).sheet_by_index(0)
+    header = [str(c).strip() for c in sh.row_values(0)] if sh.nrows else []
+    for i in range(1, sh.nrows):
+        row = sh.row_values(i)
+        if any(v not in ("", None) for v in row):
+            yield {h: ("" if v is None else str(v)) for h, v in zip(header, row)}
+
+
 def read_calc(path):
-    """Расчёт с колонками element,b,h,n_bars,d_bar: CSV (, ; или табуляция) или Excel (.xlsx)."""
+    """Расчёт с колонками element,b,h,n_bars,d_bar: CSV (, ; или табуляция) или Excel (.xlsx, .xls)."""
     path = Path(path)
-    rows = _rows_xlsx(path) if path.suffix.lower() in (".xlsx", ".xlsm") else _rows_csv(path)
+    ext = path.suffix.lower()
+    rows = _rows_xlsx(path) if ext in (".xlsx", ".xlsm") else _rows_xls(path) if ext == ".xls" else _rows_csv(path)
     items = {}
     for r in rows:
         r = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
@@ -274,16 +368,21 @@ def compare(drawing, calc, axes=None):
 
 
 def check_files(dxf_path, calc_path):
+    """Чертёж читается всегда (для просмотра); сверка — только если есть расчёт."""
     drawing, geo = read_drawing(dxf_path)
+    if calc_path is None:
+        return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
+                        labels_found=len(drawing)), geo
     calc = read_calc(calc_path)
     issues, stats = compare(drawing, calc, geo["axes"])
+    stats["labels_found"] = len(drawing)
     return issues, stats, geo
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("Использование: python -m checks.checker чертёж.dxf calc.csv|calc.xlsx")
-    found, st, _ = check_files(sys.argv[1], sys.argv[2])
+    if len(sys.argv) not in (2, 3):
+        sys.exit("Использование: python -m checks.checker чертёж.dxf [calc.csv|calc.xlsx|calc.xls]")
+    found, st, _ = check_files(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
     for i in found:
         print(f"[{i['level']}] {i['element']} {i['location']}: {i['message']} → {i['fix']}")
     print(f"Итого расхождений: {len(found)} · элементов {st['elements_ok']}/{st['elements_total']} без ошибок")

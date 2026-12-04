@@ -1,4 +1,5 @@
 "use client";
+import { tr } from "@/lib/i18n";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Check, FileText } from "lucide-react";
 import { fmtPct, fmtTime, RESULT, type DrawingRow } from "@/lib/api";
@@ -6,13 +7,13 @@ import { Badge, Empty } from "./ui";
 
 export function DrawingsTable({ rows, showProject = true }: { rows: DrawingRow[]; showProject?: boolean }) {
   const router = useRouter();
-  if (!rows.length) return <Empty>Чертежей пока нет</Empty>;
+  if (!rows.length) return <Empty>{tr("Чертежей пока нет")}</Empty>;
   return (
     <div className="overflow-x-auto">
       <table className={`w-full ${showProject ? "min-w-[720px]" : "min-w-[600px]"}`}>
         <thead><tr>
-          <th className="th pl-5">Чертёж</th>{showProject && <th className="th">Проект</th>}<th className="th">Раздел</th>
-          <th className="th">Версия</th><th className="th">Результат</th><th className="th">Соответствие</th><th className="th">Расхождений</th><th className="th pr-5">Проверен</th>
+          <th className="th pl-5">{tr("Чертёж")}</th>{showProject && <th className="th">{tr("Проект")}</th>}<th className="th">{tr("Раздел")}</th>
+          <th className="th">{tr("Версия")}</th><th className="th">{tr("Результат")}</th><th className="th">{tr("Соответствие")}</th><th className="th">{tr("Расхождений")}</th><th className="th pr-5">{tr("Проверен")}</th>
         </tr></thead>
         <tbody>
           {rows.map((d) => (
@@ -21,9 +22,9 @@ export function DrawingsTable({ rows, showProject = true }: { rows: DrawingRow[]
               {showProject && <td className="td text-muted">{d.project.name}</td>}
               <td className="td text-muted">{d.section}</td>
               <td className="td text-muted">{d.version}</td>
-              <td className="td"><Badge tone={RESULT[d.result].tone} icon={d.result === "critical" || d.result === "warning" ? <AlertTriangle size={12} /> : d.result === "ok" ? <Check size={12} /> : null}>{RESULT[d.result].label}</Badge></td>
+              <td className="td"><Badge tone={RESULT[d.result].tone} icon={d.result === "critical" || d.result === "warning" ? <AlertTriangle size={12} /> : d.result === "ok" ? <Check size={12} /> : null}>{tr(RESULT[d.result].label)}</Badge></td>
               <td className="td">{fmtPct(d.compliance)}</td>
-              <td className="td">{d.result === "pending" ? "—" : <>{d.issues}{d.critical > 0 && <span className="ml-1 text-xs text-crit">({d.critical} крит.)</span>}</>}</td>
+              <td className="td">{d.result === "pending" ? "—" : <>{d.issues}{d.critical > 0 && <span className="ml-1 text-xs text-crit">({d.critical} {tr("крит.)")}</span>}</>}</td>
               <td className="td pr-5 text-muted">{fmtTime(d.checked_at)}</td>
             </tr>
           ))}

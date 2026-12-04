@@ -2,7 +2,11 @@
 import os
 from pathlib import Path
 
+import dj_database_url
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")  # ключи Supabase и DATABASE_URL — в backend/.env (не в git)
 
 # Папка, за которой следит watch_projects: projects/<Проект>/*.dxf + calc.csv|calc.xlsx
 PROJECTS_DIR = Path(os.environ.get("CROSSCHECK_PROJECTS", BASE_DIR.parent / "projects")).resolve()
@@ -25,6 +29,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.gzip.GZipMiddleware",  # геометрия чертежей — мегабайты JSON, сжимается в разы
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -54,14 +59,18 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "crosscheck.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
-        # watch_projects и runserver пишут в базу одновременно
-        "OPTIONS": {"timeout": 20},
+# По умолчанию SQLite; если задан DATABASE_URL (например, Postgres в Supabase) — он.
+if os.environ.get("DATABASE_URL"):
+    DATABASES = {"default": dj_database_url.config(conn_max_age=60, ssl_require=os.environ.get("DATABASE_SSL", "1") == "1")}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+            # watch_projects и runserver пишут в базу одновременно
+            "OPTIONS": {"timeout": 20},
+        }
     }
-}
 
 AUTH_PASSWORD_VALIDATORS = []
 
@@ -73,15 +82,24 @@ USE_TZ = True
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
-# Без авторизации на этапе прототипа: API открыто только для локальной сети
+# Supabase Auth: фронтенд передаёт access token, Django проверяет подпись.
+# Без SUPABASE_URL — демо-режим: API открыто (только для локальной сети).
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
+SUPABASE_JWT_SECRET = os.environ.get("SUPABASE_JWT_SECRET", "").strip()  # только для старых проектов (HS256)
+SUPABASE_JWT_AUDIENCE = os.environ.get("SUPABASE_JWT_AUDIENCE", "authenticated")
+
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": [],
-    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["checks.auth.SupabaseAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["checks.auth.AuthenticatedOrDemo"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "UNAUTHENTICATED_USER": None,
 }
 
 CORS_ALLOWED_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
-DATA_UPLOAD_MAX_MEMORY_SIZE = 50 * 1024 * 1024
-FILE_UPLOAD_MAX_MEMORY_SIZE = 50 * 1024 * 1024
+# Большие DWG (100+ МБ) пишутся во временный файл, а не держатся в памяти
+DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+
+# Кэш контуров зданий OpenStreetMap (Overpass API)
+OSM_CACHE_DIR = BASE_DIR / "cache" / "osm"

@@ -23,3 +23,10 @@ Thumbs.db
 *.dwl
 *.dwl2
 *.bak
+backend/cache/
+
+# Ключи и локальные настройки
+.env
+.env.*
+!.env.example
+!.env.local.example

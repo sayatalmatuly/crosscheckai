@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { Shell } from "@/components/Shell";
+import { Providers } from "./providers";
 
 export const metadata: Metadata = {
   title: "CrossCheck AI",
@@ -10,7 +10,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="ru" data-theme="dark" data-anim="on">
-      <body><Shell>{children}</Shell></body>
+      <body><Providers>{children}</Providers></body>
     </html>
   );
 }

@@ -1,15 +1,16 @@
 "use client";
+import { tr } from "@/lib/i18n";
 import Link from "next/link";
 import { ArrowRight, Loader2, WifiOff } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Tone } from "@/lib/api";
 
 const TONES: Record<Tone, string> = {
-  ok: "bg-ok/12 text-ok border-ok/25",
-  warn: "bg-warn/12 text-warn border-warn/25",
-  crit: "bg-crit/12 text-crit border-crit/30",
-  accent: "bg-accent/12 text-accent2 border-accent/30",
-  muted: "bg-muted/10 text-muted border-line-strong",
+  ok: "bg-ok/[0.06] text-ok border-ok/20",
+  warn: "bg-warn/[0.06] text-warn border-warn/20",
+  crit: "bg-crit/[0.06] text-crit border-crit/20",
+  accent: "bg-accent/[0.06] text-accent2 border-accent/20",
+  muted: "bg-muted/[0.05] text-muted border-line-strong",
 };
 const DOTS: Record<Tone, string> = {
   ok: "bg-ok", warn: "bg-warn", crit: "bg-crit", accent: "bg-accent", muted: "bg-muted",
@@ -20,7 +21,7 @@ export const TONE_COLOR: Record<Tone, string> = {
 
 export function Badge({ tone, children, dot = false, icon }: { tone: Tone; children: ReactNode; dot?: boolean; icon?: ReactNode }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-0.5 text-xs font-medium ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-0.5 text-xs font-semibold ${TONES[tone]}`}>
       {dot && <span className={`h-1.5 w-1.5 rounded-full ${DOTS[tone]}`} />}
       {icon}
       {children}
@@ -43,7 +44,7 @@ export function Card({ title, action, children, className = "", bodyClass = "" }
   );
 }
 
-export function MoreLink({ href, children = "Все" }: { href: string; children?: ReactNode }) {
+export function MoreLink({ href, children = tr("Все") }: { href: string; children?: ReactNode }) {
   return (
     <Link href={href} className="inline-flex items-center gap-1 text-xs text-muted transition hover:text-fg">
       {children} <ArrowRight size={14} />
@@ -80,7 +81,7 @@ export function Ring({ value, size = 64, stroke = 7, label, sub }: { value: numb
       </svg>
       {(label || sub) && (
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center leading-tight">
-          {label && <span className="font-semibold">{label}</span>}
+          {label && <span className="font-bold">{label}</span>}
           {sub && <span className="text-[10px] text-muted">{sub}</span>}
         </div>
       )}
@@ -148,7 +149,7 @@ export function Thumb({ seed = 0, className = "h-9 w-14" }: { seed?: number; cla
   );
 }
 
-export function Loading({ label = "Загрузка…" }: { label?: string }) {
+export function Loading({ label = tr("Загрузка…") }: { label?: string }) {
   return <div className="flex items-center gap-2 p-6 text-sm text-muted"><Loader2 size={16} className="animate-spin" />{label}</div>;
 }
 
@@ -156,7 +157,7 @@ export function Offline({ message }: { message: string | null }) {
   if (!message) return null;
   return (
     <div className="mb-4 flex items-center gap-2 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-sm text-warn">
-      <WifiOff size={16} /> {message}. Данные на странице могут быть устаревшими.
+      <WifiOff size={16} /> {message}. {tr("Данные на странице могут быть устаревшими.")}
     </div>
   );
 }
@@ -172,8 +173,8 @@ export function Kpi({ icon, value, label, tone = "accent", extra, href }:
       <div className="flex items-start gap-3">
         <span className="mt-0.5" style={{ color: TONE_COLOR[tone] }}>{icon}</span>
         <div className="min-w-0 flex-1">
-          <div className="text-2xl font-semibold tracking-tight">{value}</div>
-          <div className="mt-0.5 text-xs text-muted">{label}</div>
+          <div className="text-[26px] font-bold leading-tight tracking-tight">{value}</div>
+          <div className="mt-0.5 text-xs font-medium text-muted">{label}</div>
           {extra}
         </div>
       </div>

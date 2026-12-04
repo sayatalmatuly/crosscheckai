@@ -1,4 +1,5 @@
 "use client";
+import { tr } from "@/lib/i18n";
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { usePoll, type ProjectRow } from "@/lib/api";
@@ -13,8 +14,8 @@ function Projects() {
       <Offline message={error} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold tracking-tight">Проекты</h1>
-          <p className="mt-1 text-sm text-muted">{q ? <>Поиск: «{q}»</> : "Все проекты бюро и статус их проверок"}</p>
+          <h1 className="text-3xl font-semibold tracking-tight">{tr("Проекты")}</h1>
+          <p className="mt-1 text-sm text-muted">{q ? <>{tr("Поиск: «")}{q}»</> : tr("Все проекты бюро и статус их проверок")}</p>
         </div>
         <CreateProjectButton />
       </div>

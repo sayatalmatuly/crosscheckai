@@ -1,5 +1,6 @@
 """Запуск проверок, слежение за папкой projects/ и сводные показатели для дашбордов."""
 import datetime
+import math
 import re
 import shutil
 import subprocess
@@ -16,7 +17,9 @@ from django.utils import timezone
 from . import checker
 from .models import Activity, Check, Drawing, Issue, Organization, Profile, Project
 
-CALC_NAMES = ("calc.csv", "calc.xlsx")
+CALC_NAMES = ("calc.csv", "calc.xlsx", "calc.xls")
+CONVERTED = ".converted"  # куда кладём DXF, полученные из DWG (папку пользователя не засоряем)
+MAX_DXF_MB = 300
 SECTION_RE = re.compile(r"^(КЖ|КМ|ОВ|ВК|АР|ЭОМ|ЭМ|КР)(?=[_\-\s.])", re.I)
 ODA_CANDIDATES = [
     os.environ.get("ODA_CONVERTER", ""),
@@ -36,7 +39,25 @@ def current_org():
 
 
 def current_profile():
+    """Профиль вошедшего пользователя Supabase (создаётся при первом входе) или демо-профиль."""
+    from .auth import current_claims
+
     org = current_org()
+    claims = current_claims.get()
+    if claims:
+        p = Profile.objects.filter(auth_id=claims["sub"]).first()
+        if p is None:
+            meta = claims.get("user_metadata") or {}
+            email = claims.get("email", "")
+            p = Profile.objects.filter(auth_id="", email__iexact=email).first() if email else None
+            if p:  # демо-профиль с той же почтой становится профилем этого пользователя
+                p.auth_id = claims["sub"]
+                p.save(update_fields=["auth_id"])
+            else:
+                p = Profile.objects.create(organization=org, auth_id=claims["sub"], email=email,
+                                           full_name=meta.get("full_name") or (email.split("@")[0] if email else "Пользователь"),
+                                           position=meta.get("position", ""))
+        return p
     p = Profile.objects.filter(is_current=True).first() or Profile.objects.first()
     if p is None:
         p = Profile.objects.create(organization=org, full_name="Инженер", is_current=True)
@@ -45,23 +66,68 @@ def current_profile():
 
 # ---------------------------------------------------------------- файлы
 
+LIBREDWG_CANDIDATES = [os.environ.get("DWG2DXF", ""), "/opt/homebrew/bin/dwg2dxf", "/usr/local/bin/dwg2dxf",
+                       "/usr/bin/dwg2dxf", shutil.which("dwg2dxf") or ""]
+
+
 def find_oda():
-    return next((p for p in ODA_CANDIDATES if p and Path(p).exists()), None)
+    """Конвертер DWG → DXF: LibreDWG (dwg2dxf, без интерфейса) или ODA File Converter."""
+    lib = next((p for p in LIBREDWG_CANDIDATES if p and Path(p).exists()), None)
+    if lib:
+        return ("libredwg", lib)
+    oda = next((p for p in ODA_CANDIDATES if p and Path(p).exists()), None)
+    return ("oda", oda) if oda else None
 
 
-def convert_dwg(folder, oda):
-    """DWG -> DXF рядом с исходником, если DXF старше DWG."""
-    for dwg in list(folder.glob("*.dwg")) + list(folder.glob("*.DWG")):
-        dxf = dwg.with_suffix(".dxf")
+def converter_name(conv):
+    return {"libredwg": "LibreDWG (dwg2dxf)", "oda": "ODA File Converter"}[conv[0]] if conv else None
+
+
+def _convert_one(dwg, dxf, conv):
+    """Возвращает текст ошибки или ''."""
+    kind, exe = conv
+    dxf.parent.mkdir(exist_ok=True)
+    if kind == "libredwg":
+        tmp = dxf.with_suffix(".tmp.dxf")
+        r = subprocess.run([exe, "-y", "-o", str(tmp), str(dwg)], capture_output=True, timeout=600)
+        if tmp.exists() and tmp.stat().st_size > 0:
+            tmp.replace(dxf)
+            return ""
+        tail = (r.stderr or b"").decode("utf-8", "replace").strip().splitlines()[-1:] or ["нет вывода"]
+        return f"LibreDWG не смог прочитать DWG ({tail[0][:200]})"
+    with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
+        shutil.copy2(dwg, src)
+        subprocess.run([exe, src, out, "ACAD2018", "DXF", "0", "1", "*.DWG"], check=False, capture_output=True, timeout=600)
+        produced = next(Path(out).glob("*.dxf"), None)
+        if produced:
+            shutil.move(str(produced), dxf)
+            return ""
+    return "ODA File Converter не создал DXF"
+
+
+def converted_path(dwg):
+    return dwg.parent / CONVERTED / (dwg.stem + ".dxf")
+
+
+def convert_dwg(folder, conv):
+    """DWG → DXF в скрытую папку .converted/, если DXF старше DWG. Возвращает {dwg: ошибка}."""
+    errors = {}
+    for dwg in [p for p in folder.iterdir() if p.suffix.lower() == ".dwg"]:
+        dxf = converted_path(dwg)
         if dxf.exists() and dxf.stat().st_mtime >= dwg.stat().st_mtime:
             continue
-        with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as out:
-            shutil.copy2(dwg, src)
-            subprocess.run([oda, src, out, "ACAD2018", "DXF", "0", "1", "*.DWG"],
-                           check=False, capture_output=True, timeout=120)
-            produced = next(Path(out).glob("*.dxf"), None)
-            if produced:
-                shutil.move(str(produced), dxf)
+        if not conv:
+            errors[dwg] = "нет конвертера DWG → DXF: установите LibreDWG (brew install libredwg) или ODA File Converter"
+            continue
+        try:
+            err = _convert_one(dwg, dxf, conv)
+        except subprocess.TimeoutExpired:
+            err = "конвертация DWG заняла больше 10 минут"
+        except Exception as e:
+            err = f"ошибка конвертации: {e}"
+        if err:
+            errors[dwg] = err
+    return errors
 
 
 def find_calc(folder):
@@ -88,16 +154,21 @@ def project_dir(project):
 
 # ---------------------------------------------------------------- проверка
 
-def run_check(drawing, dxf_path, calc_path, reason=""):
-    """Проверяет чертёж, сохраняет Check + Issue и пишет в историю активности."""
+def run_check(drawing, dxf_path, calc_path, reason="", error=""):
+    """Читает чертёж (для просмотра) и сверяет с расчётом; сохраняет Check + Issue и историю."""
     profile = current_profile()
-    try:
-        if calc_path is None:
-            raise FileNotFoundError("в папке проекта нет calc.csv или calc.xlsx")
-        issues, stats, geo = checker.check_files(dxf_path, calc_path)
-        error = ""
-    except Exception as e:  # файл мог быть сохранён наполовину — повторим при следующем изменении
-        issues, stats, geo, error = [], {}, None, f"не удалось проверить: {e}"
+    issues, stats, geo, note = [], {}, None, ""
+    if not error and dxf_path is not None:
+        try:
+            if Path(dxf_path).stat().st_size > MAX_DXF_MB * 1024 * 1024:
+                raise ValueError(f"файл больше {MAX_DXF_MB} МБ — слишком большой для просмотра")
+            issues, stats, geo = checker.check_files(dxf_path, calc_path)
+            if calc_path is None:
+                note = "Чертёж открыт без сверки: в папке проекта нет расчёта (calc.csv, calc.xlsx или calc.xls)"
+            elif not stats.get("labels_found"):
+                note = "На чертеже не найдено подписей элементов вида «К-3 400x400 4Ø20» — сверять нечего"
+        except Exception as e:  # файл мог быть сохранён наполовину — повторим при следующем изменении
+            error = f"не удалось прочитать чертёж: {e}"
 
     with transaction.atomic():
         if geo is not None:
@@ -105,7 +176,7 @@ def run_check(drawing, dxf_path, calc_path, reason=""):
         drawing.updated_at = timezone.now()
         drawing.save()
         check = Check.objects.create(
-            drawing=drawing, version=drawing.version, error=error,
+            drawing=drawing, version=drawing.version, error=error, note=note,
             elements_total=stats.get("elements_total", 0), elements_ok=stats.get("elements_ok", 0),
             issues_total=stats.get("issues_total", 0), issues_critical=stats.get("issues_critical", 0),
         )
@@ -121,42 +192,66 @@ def run_check(drawing, dxf_path, calc_path, reason=""):
                                     target=drawing.name, project=drawing.project)
         Activity.objects.create(
             organization=org, actor=profile, project=drawing.project, target=drawing.name,
-            action="Ошибка проверки" if error else f"Проверка завершена · расхождений: {len(issues)}",
+            action="Ошибка чтения файла" if error else "Чертёж открыт без сверки" if note
+            else f"Проверка завершена · расхождений: {len(issues)}",
         )
     return check
 
 
+def _upsert_drawing(project, rel, shown, kind, source, mtime, calc_mtime):
+    """Создаёт или обновляет запись чертежа; возвращает (drawing, reason) или (drawing, None), если без изменений."""
+    drawing = Drawing.objects.filter(project=project, path=rel).first()
+    if drawing is None:
+        n = project.drawings.count() + 1
+        section = section_of(shown)
+        drawing = Drawing.objects.create(project=project, path=rel, name=shown, section=section, kind=kind,
+                                         source=source, sheet=f"{section}-{n}", file_mtime=mtime, calc_mtime=calc_mtime)
+        return drawing, "Загружен чертёж" if kind == "dxf" else "Загружен документ"
+    if drawing.file_mtime != mtime or (kind == "dxf" and drawing.calc_mtime != calc_mtime):
+        reason = "Обновлён чертёж" if drawing.file_mtime != mtime else "Обновлён расчёт"
+        if drawing.file_mtime != mtime:
+            drawing.version_minor += 1
+        drawing.file_mtime, drawing.calc_mtime, drawing.name = mtime, calc_mtime, shown
+        return drawing, reason
+    return drawing, None
+
+
 def scan_project(project, folder, oda=None):
-    """Проверяет изменившиеся чертежи одной папки проекта. Возвращает список новых проверок."""
-    if oda:
-        try:
-            convert_dwg(folder, oda)
-        except Exception:
-            pass
+    """Проверяет изменившиеся файлы одной папки проекта: DXF, DWG (через конвертацию), PDF."""
+    conv_errors = convert_dwg(folder, oda) if any(p.suffix.lower() == ".dwg" for p in folder.iterdir()) else {}
     calc = find_calc(folder)
     calc_mtime = calc.stat().st_mtime if calc else 0
+    root = settings.PROJECTS_DIR
     done = []
-    for dxf in sorted(folder.glob("*.dxf")):
-        rel = str(dxf.relative_to(settings.PROJECTS_DIR))
-        dwg = dxf.with_suffix(".dwg")
-        shown = dwg.name if dwg.exists() else dxf.name
-        drawing = Drawing.objects.filter(project=project, path=rel).first()
-        mtime = dxf.stat().st_mtime
-        if drawing is None:
-            n = project.drawings.count() + 1
-            section = section_of(dxf.name)
-            drawing = Drawing.objects.create(project=project, path=rel, name=shown, section=section,
-                                             sheet=f"{section}-{n}", file_mtime=mtime, calc_mtime=calc_mtime)
-            reason = "Загружен чертёж"
-        elif drawing.file_mtime != mtime or drawing.calc_mtime != calc_mtime:
-            reason = "Обновлён чертёж" if drawing.file_mtime != mtime else "Обновлён расчёт"
-            if drawing.file_mtime != mtime:
-                drawing.version_minor += 1
-            drawing.file_mtime, drawing.calc_mtime, drawing.name = mtime, calc_mtime, shown
-        else:
-            continue
-        done.append(run_check(drawing, dxf, calc, reason))
-    return done
+    files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith((".", "~$")))
+    for f in files:
+        ext = f.suffix.lower()
+        if ext == ".dxf":
+            dwg = next((d for d in files if d.suffix.lower() == ".dwg" and d.stem == f.stem), None)
+            if dwg:
+                continue  # есть DWG с тем же именем — показываем его (DXF из него сконвертирован)
+            drawing, reason = _upsert_drawing(project, str(f.relative_to(root)), f.name, "dxf", "",
+                                              f.stat().st_mtime, calc_mtime)
+            if reason:
+                done.append(run_check(drawing, f, calc, reason))
+        elif ext == ".dwg":
+            dxf = converted_path(f)
+            err = conv_errors.get(f, "")
+            if not err and not dxf.exists():
+                err = "DWG ещё не сконвертирован"
+            mtime = f.stat().st_mtime
+            drawing, reason = _upsert_drawing(project, str(f.relative_to(root)), f.name, "dxf", f.name, mtime, calc_mtime)
+            if reason or (err and not drawing.checks.filter(error=err).exists()):
+                done.append(run_check(drawing, None if err else dxf, calc, reason or "Повторная попытка чтения", error=err))
+        elif ext == ".pdf":
+            drawing, reason = _upsert_drawing(project, str(f.relative_to(root)), f.name, "pdf", "",
+                                              f.stat().st_mtime, 0)
+            if reason:
+                drawing.save()
+                Activity.objects.create(organization=project.organization, actor=current_profile(), action=reason,
+                                        target=f.name, project=project)
+                done.append(None)
+    return [c for c in done if c is not None]
 
 
 def scan_all(oda=None):
@@ -168,7 +263,7 @@ def scan_all(oda=None):
     for folder in sorted(p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")):
         project = Project.objects.filter(folder=folder.name).first()
         if project is None:
-            if not any(folder.glob("*.dxf")) and not any(folder.glob("*.dwg")):
+            if not any(p.suffix.lower() in (".dxf", ".dwg", ".pdf") for p in folder.iterdir()):
                 continue
             project = Project.objects.create(organization=org, name=folder.name.replace("_", " "),
                                              folder=folder.name, sections=["КЖ"], phase="review")
@@ -181,7 +276,8 @@ def snapshot():
     if not root.exists():
         return {}
     return {str(f): f.stat().st_mtime for f in root.rglob("*")
-            if f.suffix.lower() in {".dxf", ".dwg", ".csv", ".xlsx"}}
+            if f.suffix.lower() in {".dxf", ".dwg", ".pdf", ".csv", ".xlsx", ".xls"}
+            and CONVERTED not in f.parts and not f.name.startswith("~$")}
 
 
 # ---------------------------------------------------------------- сводки
@@ -205,8 +301,8 @@ def project_summary(project, latest, today=None):
     issues = sum(c.issues_total for c in checks)
     compliance = round(100 * ok / total, 1) if total else None
     days_left = (project.deadline - today).days if project.deadline else None
-    if not checks:
-        status = "pending"
+    if not checks or not total:
+        status = "pending"  # нечего сверять: нет проверок или чертежи открыты без расчёта
     elif critical:
         status = "issues"
     elif days_left is not None and days_left <= 14 and (compliance or 0) < 90:
@@ -225,12 +321,13 @@ def project_summary(project, latest, today=None):
 
 def drawing_summary(d, check):
     return dict(
-        id=d.id, name=d.name, section=d.section, sheet=d.sheet, version=d.version,
+        id=d.id, name=d.name, section=d.section, sheet=d.sheet, version=d.version, kind=d.kind,
         updated_at=d.updated_at, project={"id": d.project_id, "name": d.project.name},
-        result=check.result if check else "pending",
-        compliance=check.compliance if check else None,
+        result="document" if d.kind == "pdf" else check.result if check else "pending",
+        compliance=check.compliance if check and check.elements_total else None,
         issues=check.issues_total if check else 0, critical=check.issues_critical if check else 0,
         checked_at=check.created_at if check else None, error=check.error if check else "",
+        note=check.note if check else "",
     )
 
 
@@ -259,3 +356,75 @@ def daily_series(org, days):
         out.append(dict(date=day, compliance=round(100 * ok / total, 1) if total else None,
                         issues=issues, critical=critical))
     return out
+
+
+# ---------------------------------------------------------------- контур здания для карты
+
+WALL_LAYER = re.compile(r"СТЕН|WALL|КОНТУР|OUTLINE|FACADE|ФАСАД", re.I)
+
+
+def _area(pts):
+    return abs(sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]))) / 2
+
+
+def _hull(points):
+    """Выпуклая оболочка (монотонная цепь Эндрю)."""
+    pts = sorted(set(map(tuple, points)))
+    if len(pts) < 3:
+        return pts
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def footprint(geometry):
+    """Контур здания в метрах относительно центра: [[x, y], ...] или None.
+
+    Берётся самая большая замкнутая полилиния на слое стен/контура; если её нет —
+    выпуклая оболочка колонн с отступом 0,5 м. Единицы DXF — мм (если план больше 300 единиц).
+    """
+    if not geometry or not geometry.get("bounds"):
+        return None
+    x0, y0, x1, y1 = geometry["bounds"]
+    k = 0.001 if max(x1 - x0, y1 - y0) > 300 else 1.0
+    walls = [p["points"] for p in geometry.get("polys", [])
+             if p.get("closed") and WALL_LAYER.search(p.get("layer", "")) and len(p["points"]) >= 3]
+    if walls:
+        pts = max(walls, key=_area)
+        source = "контур стен"
+    else:
+        cols = [p["points"] for p in geometry.get("polys", []) if p.get("closed") and len(p["points"]) >= 3
+                and not re.search(r"ОС|AXIS|GRID", p.get("layer", ""), re.I)]
+        corners = [q for c in cols for q in c]
+        if len(corners) < 3:
+            return None
+        pad = 0.5 / k
+        hull = _hull(corners)
+        cx, cy = sum(p[0] for p in hull) / len(hull), sum(p[1] for p in hull) / len(hull)
+        pts = []
+        for x, y in hull:
+            d = math.hypot(x - cx, y - cy) or 1
+            pts.append([x + (x - cx) / d * pad, y + (y - cy) / d * pad])
+        source = "оболочка по колоннам"
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    local = [[round((x - cx) * k, 3), round((y - cy) * k, 3)] for x, y in pts]
+    return dict(points=local, source=source, width=round((max(xs) - min(xs)) * k, 1),
+                depth=round((max(ys) - min(ys)) * k, 1), area=round(_area(local), 1))
+
+
+def site_drawing(project):
+    """Чертёж, по которому строится контур здания: выбранный на участке или первый КЖ с геометрией."""
+    did = (project.site or {}).get("drawing_id")
+    qs = project.drawings.exclude(geometry={})
+    d = qs.filter(id=did).first() if did else None
+    return d or qs.filter(section="КЖ").order_by("id").first() or qs.order_by("id").first()

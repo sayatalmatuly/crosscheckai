@@ -5,6 +5,7 @@
 расхождения и история проверок сгенерированы для наглядности дашборда.
 """
 import datetime
+import math
 import random
 import tempfile
 from pathlib import Path
@@ -21,22 +22,31 @@ from checks.models import Activity, Check, Drawing, Issue, Organization, Profile
 
 # (название, город, разделы, срок через N дней, фаза, [(чертёж, раздел, элементов, без ошибок, критичных)])
 PROJECTS = [
-    ("ЖК Астана Парк", "Астана", ["КЖ", "КМ", "ОВ", "ВК", "АР"], 16, "work",
+    ("ЖК на пр. Абая", "Кызылорда", ["КЖ", "КМ", "ОВ", "ВК", "АР"], 16, "work",
      [("КЖ_Секция_Б.dwg", "КЖ", 64, 61, 0), ("КМ_Каркас_01.dwg", "КМ", 40, 39, 0),
       ("ОВ_План_2эт.dwg", "ОВ", 44, 42, 0)]),
-    ("ТРЦ Saryarka", "Астана", ["КЖ", "КМ", "ЭОМ"], 10, "work",
-     [("КЖ_Фундаменты.dwg", "КЖ", 120, 104, 0), ("КМ_Фермы.dwg", "КМ", 110, 95, 0),
+    ("ЖК в мкр. Шугыла", "Кызылорда", ["КЖ", "КМ", "ЭОМ"], 10, "work",
+     [("КЖ_Фундаменты.dwg", "КЖ", 120, 104, 0), ("КМ_Каркас.dwg", "КМ", 110, 95, 0),
       ("ОВ_Этаж_3.dwg", "ОВ", 118, 102, 0)]),
-    ("Промзона №4", "Караганда", ["КЖ", "КМ"], 25, "review",
-     [("КЖ_Плита_01.dwg", "КЖ", 62, 49, 2), ("КМ_Фермы_01.dwg", "КМ", 60, 48, 1)]),
-    ("БЦ Alatau", "Алматы", ["КЖ", "ОВ", "ВК", "АР"], 37, "work",
+    ("Жилой дом, мкр. Акмешит", "Кызылорда", ["КЖ", "КМ"], 25, "review",
+     [("КЖ_Плита_01.dwg", "КЖ", 62, 49, 2), ("КМ_Лестницы_01.dwg", "КМ", 60, 48, 1)]),
+    ("Бизнес-центр на ул. Желтоксан", "Кызылорда", ["КЖ", "ОВ", "ВК", "АР"], 37, "work",
      [("КЖ_Каркас.dwg", "КЖ", 80, 76, 0), ("ОВ_План_3эт.dwg", "ОВ", 70, 66, 0),
       ("АР_Фасад.dwg", "АР", 73, 68, 0), ("ВК_Схемы.dwg", "ВК", 60, None, 0)]),
-    ("Школа №128", "Астана", ["КЖ", "АР", "ОВ"], 12, "review",
+    ("Школа на 600 мест, мкр. Саулет", "Кызылорда", ["КЖ", "АР", "ОВ"], 12, "review",
      [("КЖ_Секция_А.dwg", "КЖ", 110, 96, 0), ("АР_Планы.dwg", "АР", 100, 88, 0)]),
-    ("Бизнес-центр Riverside", "Астана", ["КЖ", "КМ", "ЭОМ"], -20, "done",
-     [("КЖ_Каркас_Р.dwg", "КЖ", 90, 90, 0)]),
+    ("Поликлиника, ул. Айтеке би", "Кызылорда", ["КЖ", "КМ", "ЭОМ"], -20, "done",
+     [("КЖ_Каркас_П.dwg", "КЖ", 90, 90, 0)]),
 ]
+
+# Свободные участки в Кызылорде: незастроенная территория стройплощадки в новом микрорайоне
+# (landuse=construction в OpenStreetMap, проверено по спутниковому снимку Esri). Центр участка lat, lng.
+# Первый — для «ЖК Демо (Кызылорда)», остальные — по порядку PROJECTS. Привязка демо-проектов
+# к этим точкам условная: названия придуманы, участки выбраны только как реально свободная земля.
+SITES = [(44.827109, 65.483368), (44.828036, 65.484720), (44.827945, 65.482187), (44.826769, 65.481807),
+         (44.825593, 65.482567), (44.825593, 65.484847), (44.827040, 65.485607)]
+PARCEL = (46.0, 36.0)  # размер участка, м
+DEMO_NAME = "ЖК Демо (Кызылорда)"
 
 TEMPLATES = {
     "critical": [
@@ -70,6 +80,16 @@ TEAM = [("Арсен Абдирасил", "Инженер-проектировщ
         ("Данияр Кудебаев", "Инженер-конструктор", "", "", False)]
 
 
+def site_for(lat, lng):
+    """Прямоугольный участок PARCEL вокруг точки, здание — в центре участка."""
+    w, h = PARCEL
+    dlat = h / 2 / 110540
+    dlng = w / 2 / (111320 * math.cos(math.radians(lat)))
+    parcel = [[lng - dlng, lat - dlat], [lng + dlng, lat - dlat], [lng + dlng, lat + dlat], [lng - dlng, lat + dlat]]
+    return dict(parcel=[[round(a, 7), round(b, 7)] for a, b in parcel], setback=3.0,
+                building=dict(lng=lng, lat=lat, rotation=0.0))
+
+
 class Command(BaseCommand):
     help = "Заполняет базу демо-данными под дизайн и проверяет projects/ЖК_Демо"
 
@@ -85,8 +105,7 @@ class Command(BaseCommand):
                 for m in (Activity, Issue, Check, Drawing, Project, Profile, Organization):
                     m.objects.all().delete()
             org = Organization.objects.create(name="Проектное бюро «UrbanAxis»",
-                                              specialization="Проектирование · BIM · Конструкции",
-                                              storage_used_gb=124, storage_total_gb=500)
+                                              specialization="Проектирование · BIM · Конструкции")
             team = [Profile.objects.create(organization=org, full_name=n, position=p, email=e, phone=ph,
                                            is_current=cur) for n, p, e, ph, cur in TEAM]
             geometry = self.template_geometry()
@@ -95,7 +114,8 @@ class Command(BaseCommand):
             for idx, (name, city, sections, days, phase, drawings) in enumerate(PROJECTS):
                 project = Project.objects.create(
                     organization=org, name=name, city=city, sections=sections, phase=phase, is_demo=True,
-                    deadline=today + datetime.timedelta(days=days), created_at=now - datetime.timedelta(days=60 - idx))
+                    deadline=today + datetime.timedelta(days=days), created_at=now - datetime.timedelta(days=60 - idx),
+                    site=site_for(*SITES[idx + 1]))
                 for k, (dname, section, total, ok, crit) in enumerate(drawings, 1):
                     d = Drawing.objects.create(project=project, name=dname, section=section,
                                                sheet=f"{section}-{rnd.randint(1, 15):02d}", elements_expected=total,
@@ -113,8 +133,9 @@ class Command(BaseCommand):
         S.scan_all(S.find_oda())
         demo = Project.objects.filter(folder="ЖК_Демо").first()
         if demo:
-            demo.name, demo.city, demo.sections, demo.phase = "ЖК Демо", "Астана", ["КЖ"], "review"
+            demo.name, demo.city, demo.sections, demo.phase = DEMO_NAME, "Кызылорда", ["КЖ"], "review"
             demo.deadline = timezone.localdate() + datetime.timedelta(days=15)
+            demo.site = site_for(*SITES[0])
             demo.save()
         self.stdout.write(self.style.SUCCESS(
             f"Готово: проектов {Project.objects.count()}, чертежей {Drawing.objects.count()}, "
@@ -158,11 +179,11 @@ class Command(BaseCommand):
     def activity(self, org, team, now):
         me, gip, ov, kr = team
         rows = [
-            (gip, "Завершил проверку КЖ", "КЖ_Секция_Б.dwg", "ЖК Астана Парк", 35),
-            (ov, "Обновил чертёж ОВ", "ОВ_Этаж_3.dwg", "ТРЦ Saryarka", 80),
-            (kr, "Добавил замечания", "КМ_Фермы_01.dwg", "Промзона №4", 120),
-            (me, "Добавлен комментарий", "", "ЖК Астана Парк", 150),
-            (me, "Загружен чертёж", "КЖ_Секция_Б.dwg", "ЖК Астана Парк", 200),
+            (gip, "Завершил проверку КЖ", "КЖ_Секция_Б.dwg", "ЖК на пр. Абая", 35),
+            (ov, "Обновил чертёж ОВ", "ОВ_Этаж_3.dwg", "ЖК в мкр. Шугыла", 80),
+            (kr, "Добавил замечания", "КМ_Лестницы_01.dwg", "Жилой дом, мкр. Акмешит", 120),
+            (me, "Добавлен комментарий", "", "ЖК на пр. Абая", 150),
+            (me, "Загружен чертёж", "КЖ_Секция_Б.dwg", "ЖК на пр. Абая", 200),
         ]
         for actor, action, target, pname, minutes in rows:
             Activity.objects.create(organization=org, actor=actor, action=action, target=target,
