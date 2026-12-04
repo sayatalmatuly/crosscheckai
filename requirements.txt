@@ -1,3 +1,0 @@
-ezdxf>=1.1
-streamlit>=1.30
-openpyxl>=3.1

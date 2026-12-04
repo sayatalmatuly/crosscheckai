@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #080c14;
+  --panel: rgba(17, 23, 35, 0.78);
+  --panel-2: rgba(24, 32, 48, 0.85);
+  --line: rgba(148, 163, 184, 0.13);
+  --line-strong: rgba(148, 163, 184, 0.24);
+  --fg: #e8edf5;
+  --muted: #8b96a8;
+  --accent: #3b82f6;
+  --accent-2: #60a5fa;
+  --crit: #ef4444;
+  --warn: #f59e0b;
+  --ok: #22c55e;
+  --glow: rgba(59, 130, 246, 0.16);
+  --plan-bg: #0b1220;
+  --plan-line: #cbd5e1;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #eef2f7;
+  --panel: rgba(255, 255, 255, 0.88);
+  --panel-2: rgba(241, 245, 250, 0.95);
+  --line: rgba(15, 23, 42, 0.1);
+  --line-strong: rgba(15, 23, 42, 0.2);
+  --fg: #0f172a;
+  --muted: #5b6577;
+  --glow: rgba(59, 130, 246, 0.1);
+  --plan-bg: #f8fafc;
+  --plan-line: #334155;
+  color-scheme: light;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-panel2: var(--panel-2);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent2: var(--accent-2);
+  --color-crit: var(--crit);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  background:
+    radial-gradient(1200px 600px at 70% -10%, var(--glow), transparent 60%),
+    radial-gradient(800px 500px at -10% 110%, rgba(59, 130, 246, 0.06), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-line bg-panel backdrop-blur-xl;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 10px 30px -15px rgba(0, 0, 0, 0.5);
+  }
+  .card-glow {
+    border-color: rgba(59, 130, 246, 0.35);
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.12) inset, 0 0 40px -10px rgba(59, 130, 246, 0.45);
+  }
+  .btn {
+    @apply inline-flex items-center gap-2 rounded-xl border border-line-strong bg-panel2 px-3.5 py-2 text-sm font-medium text-fg transition hover:border-accent/60 hover:bg-accent/10 disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply inline-flex items-center gap-2 rounded-xl bg-accent px-3.5 py-2 text-sm font-medium text-white transition hover:bg-accent2 disabled:opacity-50;
+  }
+  .input {
+    @apply w-full rounded-xl border border-line-strong bg-panel2 px-3 py-2 text-sm text-fg outline-none placeholder:text-muted focus:border-accent;
+  }
+  .th {
+    @apply px-3 py-2 text-left text-[11px] font-medium uppercase tracking-wide text-muted;
+  }
+  .td {
+    @apply border-t border-line px-3 py-2.5 text-sm;
+  }
+}
+
+:root:not([data-anim="on"]) * {
+  transition: none !important;
+  animation: none !important;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; }
+::-webkit-scrollbar-track { background: transparent; }

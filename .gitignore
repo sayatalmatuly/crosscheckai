@@ -4,15 +4,17 @@ __pycache__/
 .venv/
 venv/
 
-# Результаты и рабочие данные прототипа
-results.json
-results.tmp
-projects/
-demo.dxf
-calc.csv
+# Рабочие данные: папка, за которой следит watch_projects, и база SQLite
+/projects/
+backend/db.sqlite3
 
 # Реальные проектные документы — не храним в git (NDA, сотни МБ)
 Спорткомплекс/
+
+# Next.js
+node_modules/
+.next/
+*.tsbuildinfo
 
 # Системный мусор и lock-файлы
 .DS_Store

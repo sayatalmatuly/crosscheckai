@@ -1,0 +1,147 @@
+from django.db import models
+from django.utils import timezone
+
+
+class Organization(models.Model):
+    name = models.CharField("бюро", max_length=200)
+    specialization = models.CharField(max_length=200, blank=True)  # «Проектирование · BIM · Конструкции»
+    storage_used_gb = models.FloatField(default=0)
+    storage_total_gb = models.FloatField(default=500)
+
+    def __str__(self):
+        return self.name
+
+
+class Profile(models.Model):
+    THEMES = [("dark", "Тёмная"), ("light", "Светлая")]
+    DENSITY = [("comfortable", "Комфортная"), ("compact", "Компактная")]
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="members")
+    full_name = models.CharField(max_length=200)
+    position = models.CharField(max_length=200, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=50, blank=True)
+    language = models.CharField(max_length=10, default="ru")
+    theme = models.CharField(max_length=10, choices=THEMES, default="dark")
+    density = models.CharField(max_length=20, choices=DENSITY, default="comfortable")
+    animations = models.BooleanField(default=True)
+    is_current = models.BooleanField(default=False)  # без авторизации: «текущий пользователь»
+
+    @property
+    def initials(self):
+        parts = self.full_name.split()
+        return "".join(p[0] for p in parts[:2]).upper()
+
+    def __str__(self):
+        return self.full_name
+
+
+class Project(models.Model):
+    PHASES = [("work", "В работе"), ("review", "На проверке"), ("done", "Завершён")]
+    STAGES = [("П", "Проект"), ("Р", "Рабочая документация")]
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="projects")
+    name = models.CharField(max_length=200)
+    city = models.CharField(max_length=100, blank=True)
+    sections = models.JSONField(default=list)  # ["КЖ", "КМ", "ОВ"]
+    stage = models.CharField(max_length=2, choices=STAGES, default="П")
+    phase = models.CharField(max_length=10, choices=PHASES, default="work")
+    deadline = models.DateField(null=True, blank=True)
+    folder = models.CharField(max_length=255, blank=True)  # подпапка в projects/, за которой следит watch
+    is_demo = models.BooleanField(default=False)  # заполнен seed_demo, без реальных файлов
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return self.name
+
+
+class Drawing(models.Model):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="drawings")
+    name = models.CharField(max_length=255)  # имя файла, как его видит инженер
+    section = models.CharField(max_length=10, default="КЖ")
+    sheet = models.CharField(max_length=50, blank=True)  # ссылка на лист, напр. «КЖ-1»
+    path = models.CharField(max_length=500, blank=True)  # путь к DXF относительно PROJECTS_DIR
+    version_major = models.PositiveIntegerField(default=1)
+    version_minor = models.PositiveIntegerField(default=0)
+    file_mtime = models.FloatField(default=0)
+    calc_mtime = models.FloatField(default=0)
+    geometry = models.JSONField(default=dict, blank=True)
+    elements_expected = models.PositiveIntegerField(default=0)  # для ещё не проверенных
+    updated_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    @property
+    def version(self):
+        return f"v{self.version_major}.{self.version_minor}"
+
+    def latest_check(self):
+        return self.checks.order_by("-created_at").first()
+
+    def __str__(self):
+        return self.name
+
+
+class Check(models.Model):
+    drawing = models.ForeignKey(Drawing, on_delete=models.CASCADE, related_name="checks")
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    version = models.CharField(max_length=20, default="v1.0")
+    elements_total = models.PositiveIntegerField(default=0)
+    elements_ok = models.PositiveIntegerField(default=0)
+    issues_total = models.PositiveIntegerField(default=0)
+    issues_critical = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def compliance(self):
+        return round(100 * self.elements_ok / self.elements_total, 1) if self.elements_total else 100.0
+
+    @property
+    def result(self):
+        if self.error:
+            return "error"
+        if self.issues_critical:
+            return "critical"
+        return "warning" if self.issues_total else "ok"
+
+
+class Issue(models.Model):
+    LEVELS = [("critical", "Критично"), ("important", "Важно"), ("medium", "Средне")]
+
+    check_run = models.ForeignKey(Check, on_delete=models.CASCADE, related_name="issues")
+    number = models.PositiveIntegerField()
+    element = models.CharField(max_length=50)
+    kind = models.CharField(max_length=30)
+    level = models.CharField(max_length=10, choices=LEVELS)
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    fix = models.TextField(blank=True)
+    location = models.CharField(max_length=50, blank=True)
+    sheet = models.CharField(max_length=50, blank=True)
+    drawing_value = models.CharField(max_length=100, blank=True)
+    calc_value = models.CharField(max_length=100, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    x = models.FloatField(null=True, blank=True)
+    y = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["number"]
+
+
+class Activity(models.Model):
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="activity")
+    actor = models.ForeignKey(Profile, null=True, blank=True, on_delete=models.SET_NULL)
+    action = models.CharField(max_length=200)  # «Загружен чертёж», «Проверка завершена»
+    target = models.CharField(max_length=255, blank=True)
+    project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.CASCADE)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
