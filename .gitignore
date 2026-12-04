@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Результаты и рабочие данные прототипа
+results.json
+results.tmp
+projects/
+demo.dxf
+calc.csv
+
+# Реальные проектные документы — не храним в git (NDA, сотни МБ)
+Спорткомплекс/
+
+# Системный мусор и lock-файлы
+.DS_Store
+Thumbs.db
+~$*
+*.dwl
+*.dwl2
+*.bak
