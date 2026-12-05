@@ -18,11 +18,12 @@ export default function Forgot() {
     try { await resetPassword(email); setSent(true); } catch (x) { setErr(t((x as Error).message)); } finally { setBusy(false); }
   };
   return (
-    <AuthCard title={t("Восстановление пароля")} subtitle={t("Пришлём ссылку для смены пароля на почту")}
+    <AuthCard title={t("Восстановление пароля")} subtitle={t("Укажите почту или логин — пришлём ссылку для смены пароля на почту аккаунта")}
       footer={<Link href="/login" className="font-semibold text-accent2 hover:underline">{t("Вернуться ко входу")}</Link>}>
-      {sent ? <p className="text-sm">{t("Если такой аккаунт есть, письмо со ссылкой уже отправлено на {email}.", { email })}</p> : (
+      {sent ? <p className="text-sm">{t("Если такой аккаунт есть, письмо со ссылкой уже отправлено на его почту.")}</p> : (
         <form onSubmit={submit} className="space-y-3">
-          <Field label={t("Почта")} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Field label={t("Почта или логин")} type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required
+            value={email} onChange={(e) => setEmail(e.target.value)} />
           {err && <p className="text-sm text-crit">{err}</p>}
           <button className="btn-primary w-full justify-center py-2.5" disabled={busy}>{t("Отправить ссылку")}</button>
         </form>

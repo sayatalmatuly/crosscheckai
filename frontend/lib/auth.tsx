@@ -10,9 +10,13 @@ export interface AuthUser { id: string; email: string; name: string }
 type Status = "loading" | "in" | "out";
 interface AuthState {
   status: Status; user: AuthUser | null; mode: "supabase" | "demo";
-  signIn(email: string, password: string): Promise<void>;
-  signUp(email: string, password: string, name: string): Promise<{ needsConfirmation: boolean }>;
-  resetPassword(email: string): Promise<void>;
+  /** login — почта или логин (без @) */
+  signIn(login: string, password: string): Promise<void>;
+  signUp(email: string, password: string, name: string, username: string): Promise<{ needsConfirmation: boolean }>;
+  /** login — почта или логин */
+  resetPassword(login: string): Promise<void>;
+  /** Смена почты в Supabase Auth: true — нужно подтверждение по письмам, false — уже сменена */
+  changeEmail(email: string): Promise<boolean>;
   updatePassword(password: string): Promise<void>;
   signOut(): Promise<void>;
 }
@@ -37,6 +41,26 @@ const ERRORS: Record<string, string> = {
 };
 const human = (e: { message?: string } | null) => (e?.message ? ERRORS[e.message] ?? e.message : "Ошибка входа");
 
+const EMAIL_ERRORS: [RegExp, string][] = [
+  [/already (been )?registered|already exists|email_exists/i, "Эта почта уже занята другим аккаунтом"],
+  [/invalid|format/i, "Неверный формат почты"],
+  [/rate limit|too many|security purposes/i, "Слишком много попыток. Подождите несколько минут"],
+  [/same/i, "Это ваша текущая почта"],
+];
+const emailHuman = (e: { message?: string }) => EMAIL_ERRORS.find(([re]) => re.test(e.message ?? ""))?.[1] ?? e.message ?? "Не удалось сменить почту";
+
+type SessionTokens = { access_token: string; refresh_token: string };
+/** Запрос к публичным /api/auth/* (без токена). */
+async function authApi<T>(path: string, body: unknown): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(`/api/auth/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  } catch { throw new Error("Нет связи с сервером проверки"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j as { error?: string }).error ?? `Ошибка ${r.status}`);
+  return j as T;
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -60,35 +84,59 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => sub.subscription.unsubscribe();
   }, []);
 
-  const signIn = useCallback(async (email: string, password: string) => {
+  const signIn = useCallback(async (login: string, password: string) => {
+    const value = login.trim();
     if (!supabase) {
-      if (!email.trim() || !password) throw new Error("Введите почту и пароль");
-      const u = { id: "demo", email: email.trim(), name: email.trim().split("@")[0] };
+      if (!value || !password) throw new Error("Введите почту или логин и пароль");
+      const u = { id: "demo", email: value.includes("@") ? value : "", name: value.split("@")[0] };
       localStorage.setItem(DEMO_KEY, JSON.stringify(u));
       setUser(u); setStatus("in");
       return;
     }
-    const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+    if (value.includes("@")) {
+      const { error } = await supabase.auth.signInWithPassword({ email: value, password });
+      if (error) throw new Error(human(error));
+      return;
+    }
+    // логин: почту находит сервер, браузеру она не нужна
+    const r = await authApi<{ session: SessionTokens }>("login", { login: value, password });
+    const { error } = await supabase.auth.setSession(r.session);
     if (error) throw new Error(human(error));
   }, []);
 
-  const signUp = useCallback(async (email: string, password: string, name: string) => {
+  const signUp = useCallback(async (email: string, password: string, name: string, username: string) => {
     if (!supabase) {
       await signIn(email, password);
       return { needsConfirmation: false };
     }
-    const { data, error } = await supabase.auth.signUp({
-      email: email.trim(), password,
-      options: { data: { full_name: name.trim() }, emailRedirectTo: `${window.location.origin}/dashboard` },
-    });
-    if (error) throw new Error(human(error));
-    return { needsConfirmation: !data.session };
+    // через Django: он проверяет логин, создаёт пользователя в Supabase и сразу профиль с логином
+    const r = await authApi<{ needs_confirmation: boolean; session?: SessionTokens | null }>("signup",
+      { email: email.trim(), password, name: name.trim(), username: username.trim() });
+    if (r.session) {
+      const { error } = await supabase.auth.setSession(r.session);
+      if (error) throw new Error(human(error));
+    }
+    return { needsConfirmation: !r.session };
   }, [signIn]);
 
-  const resetPassword = useCallback(async (email: string) => {
+  const resetPassword = useCallback(async (login: string) => {
     if (!supabase) throw new Error("Восстановление пароля работает после подключения Supabase");
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/reset-password` });
-    if (error) throw new Error(human(error));
+    await authApi("recover", { login: login.trim() });  // ответ одинаковый, есть такой аккаунт или нет
+  }, []);
+
+  const changeEmail = useCallback(async (email: string) => {
+    const value = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new Error("Неверный формат почты");
+    if (!supabase) {  // демо: меняется только локально
+      const u = readDemo();
+      if (u) { const nu = { ...u, email: value }; localStorage.setItem(DEMO_KEY, JSON.stringify(nu)); setUser(nu); }
+      return false;
+    }
+    const { data, error } = await supabase.auth.updateUser({ email: value }, { emailRedirectTo: `${window.location.origin}/profile` });
+    if (error) throw new Error(emailHuman(error));
+    // без подтверждения (выключено в Supabase) почта меняется сразу; иначе — после перехода по ссылке из письма
+    if (data.user?.email?.toLowerCase() === value) { await supabase.auth.refreshSession(); return false; }
+    return true;
   }, []);
 
   const updatePassword = useCallback(async (password: string) => {
@@ -104,8 +152,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null); setStatus("out");
   }, []);
 
-  const value = useMemo(() => ({ status, user, mode, signIn, signUp, resetPassword, updatePassword, signOut }) as AuthState,
-    [status, user, mode, signIn, signUp, resetPassword, updatePassword, signOut]);
+  const value = useMemo(() => ({ status, user, mode, signIn, signUp, resetPassword, changeEmail, updatePassword, signOut }) as AuthState,
+    [status, user, mode, signIn, signUp, resetPassword, changeEmail, updatePassword, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

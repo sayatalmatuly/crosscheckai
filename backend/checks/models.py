@@ -1,4 +1,6 @@
 from django.db import models
+from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils import timezone
 
 
@@ -35,6 +37,12 @@ class Profile(models.Model):
     role = models.CharField(max_length=20, choices=ROLES, default="engineer")
     created_at = models.DateTimeField(default=timezone.now)
     is_demo = models.BooleanField(default=False)  # участник из seed_demo, не реальный человек
+    # Логин для входа вместо почты: хранится в нижнем регистре, уникален без учёта регистра (пустой — не задан)
+    username = models.CharField(max_length=30, blank=True, default="")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(Lower("username"), condition=~Q(username=""),
+                                               name="checks_profile_username_ci_unique")]
 
     @property
     def initials(self):
@@ -212,3 +220,9 @@ class Activity(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+
+
+class AuthThrottle(models.Model):
+    """Попытки входа/проверок логина — ограничение частоты (в базе: на Vercel память у экземпляров своя)."""
+    key = models.CharField(max_length=200, db_index=True)
+    at = models.DateTimeField(default=timezone.now, db_index=True)

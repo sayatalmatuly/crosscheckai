@@ -12,7 +12,7 @@ function Login() {
   const t = useT();
   const router = useRouter();
   const next = useSearchParams().get("next") || "/dashboard";
-  const [email, setEmail] = useState("");
+  const [login, setLogin] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -20,13 +20,14 @@ function Login() {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true); setErr("");
-    try { await signIn(email, password); } catch (x) { setErr(t((x as Error).message)); } finally { setBusy(false); }
+    try { await signIn(login, password); } catch (x) { setErr(t((x as Error).message)); } finally { setBusy(false); }
   };
   return (
     <AuthCard title={t("Вход")} subtitle={t("Войдите, чтобы открыть дашборд проектов")}
       footer={<>{t("Нет аккаунта?")} <Link href="/signup" className="font-semibold text-accent2 hover:underline">{t("Зарегистрироваться")}</Link></>}>
       <form onSubmit={submit} className="space-y-3">
-        <Field label={t("Почта")} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field label={t("Почта или логин")} type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required
+          value={login} onChange={(e) => setLogin(e.target.value)} />
         <Field label={t("Пароль")} type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         {err && <p className="text-sm text-crit">{err}</p>}
         <button className="btn-primary w-full justify-center py-2.5" disabled={busy}>{busy ? t("Входим…") : t("Войти")}</button>

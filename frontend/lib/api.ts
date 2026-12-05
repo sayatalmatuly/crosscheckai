@@ -52,7 +52,7 @@ export interface ActivityRow {
 }
 export interface SeriesPoint { date: string; compliance: number | null; issues: number; critical: number }
 export interface Me {
-  profile: { id: number; full_name: string; initials: string; position: string; email: string; phone: string;
+  profile: { id: number; full_name: string; initials: string; position: string; email: string; username: string; phone: string;
     language: string; theme: "dark" | "light"; density: string; animations: boolean };
   organization: { id: number; name: string; show_name: boolean; label: string; specialization: string };
   nav: { checks_with_issues: number; projects: number };

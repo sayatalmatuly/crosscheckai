@@ -133,6 +133,10 @@ SUPABASE_JWT_SECRET = os.environ.get("SUPABASE_JWT_SECRET", "").strip()  # legac
 SUPABASE_JWT_AUDIENCE = os.environ.get("SUPABASE_JWT_AUDIENCE", "authenticated")
 # Секретный ключ (sb_secret_… или service_role) — только здесь, на сервере: нужен для приглашений по email
 SUPABASE_SECRET_KEY = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
+# Публичный ключ для запросов к Supabase Auth от имени пользователя (вход по логину, регистрация).
+# На Vercel переменные проекта общие для сервисов, поэтому подойдёт и NEXT_PUBLIC_….
+SUPABASE_PUBLISHABLE_KEY = (os.environ.get("SUPABASE_PUBLISHABLE_KEY") or os.environ.get("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")
+                            or os.environ.get("NEXT_PUBLIC_SUPABASE_ANON_KEY") or "").strip()
 if not SUPABASE_SECRET_KEY and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
     # старое имя переменной — читаем, но предупреждаем
     SUPABASE_SECRET_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
