@@ -9,6 +9,8 @@ export async function apiFetch(url: string, init: RequestInit = {}) {
   const token = getAccessToken();
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") clearApiCache(); // после изменений не показываем старое
   const r = await fetch(url, { ...init, headers, cache: "no-store" });
   if (r.status === 401 && supabaseConfigured && typeof window !== "undefined" && !location.pathname.startsWith("/login")) {
     location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
@@ -80,16 +82,39 @@ const isLocalHost = () =>
  */
 const inflight = new Map<string, Promise<unknown>>();
 const fresh = new Map<string, { t: number; data: unknown }>();
+const FRESH_MS = 2000;
+const CACHE_MAX = 60;
+
+/** Последний ответ по адресу — показываем его сразу при возврате на вкладку, пока идёт обновление. */
+function cached<T>(url: string | null): T | null {
+  return url ? ((fresh.get(url)?.data as T | undefined) ?? null) : null;
+}
+
+/** Сбросить кэш ответов: после изменений (POST/PATCH/DELETE) и при выходе из аккаунта. */
+export function clearApiCache() {
+  fresh.clear();
+}
+if (typeof window !== "undefined") window.addEventListener("crosscheck:signout", clearApiCache);
+
+/** Подгрузить данные заранее (наведение на пункт меню): переход потом откроется сразу с данными. */
+export function prefetchApi(url: string) {
+  const hit = fresh.get(url);
+  if (hit && Date.now() - hit.t < 15000) return;
+  getShared(url, false).catch(() => {});
+}
+
 async function getShared<T>(url: string, force: boolean): Promise<T> {
   const hit = fresh.get(url);
-  if (!force && hit && Date.now() - hit.t < 2000) return hit.data as T;
+  if (!force && hit && Date.now() - hit.t < FRESH_MS) return hit.data as T;
   let p = inflight.get(url);
   if (!p) {
     p = (async () => {
       const r = await apiFetch(url);
       if (!r.ok) throw new Error(String(r.status));
       const j = await r.json();
+      fresh.delete(url); // порядок вставки = давность использования
       fresh.set(url, { t: Date.now(), data: j });
+      if (fresh.size > CACHE_MAX) fresh.delete(fresh.keys().next().value as string);
       return j;
     })().finally(() => inflight.delete(url));
     inflight.set(url, p);
@@ -102,11 +127,15 @@ async function getShared<T>(url: string, force: boolean): Promise<T> {
  * (каждый запрос — вызов функции Vercel и соединение с базой).
  */
 export function usePoll<T>(url: string | null, ms = 3000) {
-  const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [nonce, setNonce] = useState(0);
   const urlRef = useRef(url);
   urlRef.current = url;
+  // сразу — прошлый ответ по этому адресу (если был), потом свежий
+  const [state, setState] = useState<{ url: string | null; data: T | null }>(() => ({ url, data: cached<T>(url) }));
+  // при смене адреса (другая версия проверки и т.п.) — кэш нового, иначе прежние данные до ответа, как раньше
+  const data = state.url === url ? state.data : (cached<T>(url) ?? state.data);
+  const setData = useCallback((d: T) => setState({ url: urlRef.current, data: d }), []);
+  const [error, setError] = useState<string | null>(null);
+  const [nonce, setNonce] = useState(0);
   const forceRef = useRef(false);
 
   useEffect(() => {
@@ -132,7 +161,7 @@ export function usePoll<T>(url: string | null, ms = 3000) {
     document.addEventListener("visibilitychange", onVisible);
     load();
     return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [url, ms, nonce]);
+  }, [url, ms, nonce, setData]);
 
   const reload = useCallback(() => { forceRef.current = true; setNonce((n) => n + 1); }, []);
   return { data, error, reload };

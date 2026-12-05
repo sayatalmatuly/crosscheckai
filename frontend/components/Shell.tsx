@@ -5,11 +5,19 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   BarChart3, Bell, Calculator, CircleCheck, Folder, Home, Layers, LogOut, MapPin, Menu, Search, Settings, User, Users, X,
 } from "lucide-react";
-import { apiFetch, usePoll, type Me } from "@/lib/api";
+import { apiFetch, prefetchApi, usePoll, type Me } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { LangSwitch, useT , tr } from "@/lib/i18n";
 import { supabaseConfigured, supabaseKeyError } from "@/lib/supabase";
 import { Avatar } from "./ui";
+
+// данные, которые открывает пункт меню: подгружаем при наведении, чтобы страница открылась сразу
+const PREFETCH: Record<string, string[]> = {
+  "/dashboard": ["/api/dashboard"], "/projects": ["/api/projects"], "/checks": ["/api/drawings?issues=1"],
+  "/drawings": ["/api/drawings"], "/map": ["/api/map"], "/calcs": ["/api/calcs"],
+  "/reports": ["/api/projects", "/api/reports"], "/team": ["/api/team"], "/profile": ["/api/me"],
+};
+const warm = (href: string) => PREFETCH[href]?.forEach(prefetchApi);
 
 const NAV = [
   { href: "/dashboard", label: tr("Дашборд"), icon: Home, match: (p: string) => p === "/dashboard" || p === "/engineer" },
@@ -38,7 +46,8 @@ function Sidebar({ me, onNavigate }: { me: Me | null; onNavigate?: () => void })
   const active = (href: string, match?: (p: string) => boolean) =>
     match ? match(path) : path === href || path.startsWith(href + "/");
   const item = (href: string, label: string, Icon: typeof Home, isActive: boolean, badge?: number) => (
-    <Link key={href} href={href} onClick={onNavigate}
+    <Link key={href} href={href} onClick={onNavigate} onMouseEnter={() => warm(href)} onFocus={() => warm(href)}
+      onTouchStart={() => warm(href)}
       className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] transition ${isActive
         ? "border border-accent/40 bg-accent/15 font-semibold text-fg shadow-[0_0_24px_-8px_rgba(59,130,246,.7)]"
         : "border border-transparent text-muted hover:bg-panel2 hover:text-fg"}`}>
@@ -172,6 +181,12 @@ function UserMenu({ initials, name }: { initials: string; name: string }) {
   );
 }
 
+/** Мягкое появление страницы при переходе (без анимации, если она выключена в профиле или системе). */
+function PageFade({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  return <div key={path} className="page-enter">{children}</div>;
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const { data: me } = usePoll<Me>("/api/me", 8000);
   const [menu, setMenu] = useState(false);
@@ -208,7 +223,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <UserMenu initials={me?.profile.initials ?? "…"} name={me?.profile.full_name ?? ""} />
         </header>
         <ConfigWarning />
-        <main className="flex-1 px-4 pb-10 sm:px-8">{children}</main>
+        <main className="flex-1 px-4 pb-10 sm:px-8"><PageFade>{children}</PageFade></main>
       </div>
     </div>
   );

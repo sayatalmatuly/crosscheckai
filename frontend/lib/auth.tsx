@@ -72,9 +72,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(u); setStatus(u ? "in" : "out");
       return;
     }
+    let lastUser: string | undefined;
     const apply = (session: Session | null) => {
       accessToken = session?.access_token ?? null;
       const u = session?.user;
+      if (lastUser !== undefined && lastUser !== (u?.id ?? "")) window.dispatchEvent(new Event("crosscheck:signout")); // другой пользователь — чужой кэш не показываем
+      lastUser = u?.id ?? "";
       setUser(u ? { id: u.id, email: u.email ?? "", name: (u.user_metadata?.full_name as string) || (u.email ?? "").split("@")[0] } : null);
       setStatus(u ? "in" : "out");
     };
@@ -149,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (supabase) await supabase.auth.signOut();
     try { localStorage.removeItem(DEMO_KEY); } catch {}
     accessToken = null;
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("crosscheck:signout")); // сброс кэша данных
     setUser(null); setStatus("out");
   }, []);
 
