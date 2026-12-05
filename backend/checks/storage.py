@@ -7,8 +7,10 @@
 cache — кэш контуров зданий OSM. Используется REST API Storage напрямую, без SDK:
 https://supabase.com/docs/reference/api (storage/v1).
 """
+import base64
 import json
 import mimetypes
+import re
 import os
 import urllib.error
 import urllib.parse
@@ -17,7 +19,10 @@ from pathlib import Path
 
 from django.conf import settings
 
-BUCKETS = {"drawings": 300 * 1024 * 1024, "reports": 50 * 1024 * 1024, "cache": 20 * 1024 * 1024}
+# Лимит файла: на бесплатном тарифе Supabase глобально 50 МБ (бакет с большим лимитом не поможет).
+# На Pro поднимите глобальный лимит (Storage → Settings) и задайте STORAGE_MAX_UPLOAD_MB.
+MAX_UPLOAD = int(float(os.environ.get("STORAGE_MAX_UPLOAD_MB", "50")) * 1024 * 1024)
+BUCKETS = {"drawings": MAX_UPLOAD, "reports": 50 * 1024 * 1024, "cache": 20 * 1024 * 1024}
 
 
 class StorageError(Exception):
@@ -50,8 +55,35 @@ def _headers(extra=None):
     return h
 
 
+# Supabase Storage принимает в ключах только ASCII (буквы, цифры и !-.*'() &$@=;:+,?) — кириллица даёт
+# 400 InvalidKey. Поэтому часть пути с другими символами кодируется обратимо: «b64-<base64url>».
+_SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_!\-.*'() &$@=;:+,?]+$")
+_ENC = "b64-"
+
+
+def encode_segment(seg):
+    if _SAFE_SEGMENT.match(seg) and not seg.startswith(_ENC):
+        return seg
+    return _ENC + base64.urlsafe_b64encode(seg.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def decode_segment(seg):
+    if not seg.startswith(_ENC):
+        return seg
+    raw = seg[len(_ENC):]
+    try:
+        return base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8")
+    except Exception:
+        return seg
+
+
+def storage_key(path):
+    """Человеческий путь (может быть с кириллицей) → ключ объекта в Storage."""
+    return "/".join(encode_segment(p) for p in path.split("/"))
+
+
 def _q(path):
-    return "/".join(urllib.parse.quote(p, safe="") for p in path.split("/"))
+    return "/".join(urllib.parse.quote(p, safe="") for p in storage_key(path).split("/"))
 
 
 def _req(method, url, body=None, headers=None, timeout=60):
@@ -81,6 +113,16 @@ def _ok(status, raw, what):
 
 # ---------------------------------------------------------------- бакеты
 
+def _encode_url(u):
+    path, _, query = u.partition("?")
+    return urllib.parse.quote(path, safe="/%") + ("?" + query if query else "")
+
+
+def bucket_exists(name):
+    st, _ = _req("GET", f"{_base()}/bucket/{name}")
+    return st < 300
+
+
 def ensure_buckets():
     out = {}
     for name, limit in BUCKETS.items():
@@ -107,22 +149,22 @@ def download(bucket, path):
 
 def remove(bucket, paths):
     if paths:
-        st, raw = _req("DELETE", f"{_base()}/object/{bucket}", {"prefixes": list(paths)})
+        st, raw = _req("DELETE", f"{_base()}/object/{bucket}", {"prefixes": [storage_key(p) for p in paths]})
         _ok(st, raw, f"удаление из {bucket}")
 
 
 def list_prefix(bucket, prefix):
-    st, raw = _req("POST", f"{_base()}/object/list/{bucket}", {"prefix": prefix.rstrip("/") + "/", "limit": 1000,
+    st, raw = _req("POST", f"{_base()}/object/list/{bucket}", {"prefix": storage_key(prefix.rstrip("/")) + "/", "limit": 1000,
                                                               "sortBy": {"column": "name", "order": "asc"}})
     items = _ok(st, raw, f"список {bucket}/{prefix}")
-    return [dict(name=i["name"], size=(i.get("metadata") or {}).get("size"), updated=i.get("updated_at"))
+    return [dict(name=decode_segment(i["name"]), size=(i.get("metadata") or {}).get("size"), updated=i.get("updated_at"))
             for i in items if i.get("id")]  # без папок
 
 
 def signed_download_url(bucket, path, expires=300, filename=None):
     st, raw = _req("POST", f"{_base()}/object/sign/{bucket}/{_q(path)}", {"expiresIn": expires})
     data = _ok(st, raw, f"ссылка на {bucket}/{path}")
-    url = _base() + (data.get("signedURL") or data.get("signedUrl"))
+    url = _base() + _encode_url(data.get("signedURL") or data.get("signedUrl"))
     if filename:
         url += ("&" if "?" in url else "?") + "download=" + urllib.parse.quote(filename)
     return url
@@ -132,7 +174,7 @@ def signed_upload_url(bucket, path):
     """Одноразовая ссылка для загрузки браузером напрямую в Storage (минуя лимит 4,5 МБ функций Vercel)."""
     st, raw = _req("POST", f"{_base()}/object/upload/sign/{bucket}/{_q(path)}", {}, {"x-upsert": "true"})
     data = _ok(st, raw, f"ссылка на загрузку {bucket}/{path}")
-    return _base() + data["url"]
+    return _base() + _encode_url(data["url"])
 
 
 # ---------------------------------------------------------------- синхронизация папок проектов

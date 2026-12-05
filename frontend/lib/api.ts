@@ -155,7 +155,15 @@ function putWithProgress(url: string, file: File, onProgress?: (pct: number) => 
     x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
     x.setRequestHeader("x-upsert", "true");
     x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100)); };
-    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error(`${tr("Хранилище отклонило файл")}: ${x.status}`)));
+    x.onload = () => {
+      if (x.status >= 200 && x.status < 300) return resolve();
+      // текст ошибки Supabase Storage: {"statusCode","error","message"}
+      let detail = "";
+      try { const j = JSON.parse(x.responseText); detail = j.message || j.error || ""; } catch { detail = x.responseText.slice(0, 160); }
+      if (x.status === 413 || /maximum allowed size|too large/i.test(detail))
+        return reject(new Error(tr("Файл больше лимита хранилища на один файл")));
+      reject(new Error(`${tr("Хранилище отклонило файл")}: ${x.status}${detail ? ` — ${detail}` : ""}`));
+    };
     x.onerror = () => reject(new Error(tr("Не удалось загрузить файл в хранилище")));
     x.send(file);
   });
@@ -170,7 +178,7 @@ export async function uploadProjectFiles(projectId: number | string, files: { dr
   const list = (["drawing", "calc"] as const).flatMap((k) => (files[k] ? [[k, files[k]!] as const] : []));
   const first = list[0];
   if (!first) return { saved: [], checks: [] };
-  const sign = await send<{ mode: string; upload_url?: string; name?: string }>("/api/uploads/sign", "POST",
+  const sign = await send<{ mode: string; upload_url?: string; name?: string; limit_mb?: number }>("/api/uploads/sign", "POST",
     { project_id: projectId, kind: first[0], filename: first[1].name, size: first[1].size });
   if (sign.mode !== "supabase") {
     const fd = new FormData();

@@ -709,12 +709,22 @@ def upload_sign(request):
     ext = Path(name).suffix.lower()
     if kind not in UPLOAD_EXT or ext not in UPLOAD_EXT[kind]:
         return Response({"error": f"{name}: ожидается {', '.join(sorted(UPLOAD_EXT.get(kind, [])))}"}, status=status.HTTP_400_BAD_REQUEST)
-    if int(request.data.get("size") or 0) > storage.BUCKETS["drawings"]:
-        return Response({"error": "файл больше 300 МБ"}, status=status.HTTP_400_BAD_REQUEST)
+    limit_mb = storage.MAX_UPLOAD // (1024 * 1024)
+    if int(request.data.get("size") or 0) > storage.MAX_UPLOAD:
+        return Response({"error": f"Файл больше {limit_mb} МБ — это лимит хранилища Supabase на один файл",
+                         "limit_mb": limit_mb}, status=status.HTTP_400_BAD_REQUEST)
     S.project_dir(p)  # папка проекта (и имя папки) должны существовать
     target = f"calc{ext}" if kind == "calc" else name
     path = f"{p.folder}/{target}"
-    return Response({"mode": "supabase", "upload_url": storage.signed_upload_url("drawings", path), "path": path, "name": target})
+    try:
+        url = storage.signed_upload_url("drawings", path)
+    except storage.StorageError as e:
+        if "not found" in str(e).lower() and not storage.bucket_exists("drawings"):
+            storage.ensure_buckets()  # бакеты не созданы (не выполнена миграция storage) — создаём
+            url = storage.signed_upload_url("drawings", path)
+        else:
+            return Response({"error": f"Хранилище недоступно: {e}"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+    return Response({"mode": "supabase", "upload_url": url, "path": path, "name": target, "limit_mb": limit_mb})
 
 
 @api_view(["POST"])
@@ -727,7 +737,10 @@ def upload_complete(request):
     if not name:
         return Response({"error": "не указан файл"}, status=status.HTTP_400_BAD_REQUEST)
     folder = S.project_dir(p)
-    data = storage.download("drawings", f"{p.folder}/{name}")
+    try:
+        data = storage.download("drawings", f"{p.folder}/{name}")
+    except storage.StorageError as e:
+        return Response({"error": f"Хранилище недоступно: {e}"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
     if data is None:
         return Response({"error": "файл не найден в хранилище — загрузка не завершилась"}, status=status.HTTP_400_BAD_REQUEST)
     if name.startswith("calc."):
