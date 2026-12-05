@@ -27,8 +27,8 @@ export function withToken(url: string) {
 // ---------------------------------------------------------------- типы ответа Django API
 
 export type Level = "critical" | "important" | "medium";
-export type ProjectStatus = "ok" | "risk" | "issues" | "pending";
-export type Result = "ok" | "warning" | "critical" | "error" | "convert" | "pending" | "nocheck" | "document";
+export type ProjectStatus = "ok" | "clean" | "remarks" | "risk" | "issues" | "pending";
+export type Result = "ok" | "clean" | "warning" | "critical" | "error" | "convert" | "pending" | "nocheck" | "document";
 
 export interface ProjectRow {
   id: number; name: string; city: string; sections: string[]; stage: string;
@@ -317,12 +317,15 @@ export const LEVEL: Record<Level, { label: string; tone: Tone }> = {
 };
 export const STATUS: Record<ProjectStatus, { label: string; tone: Tone }> = {
   ok: { label: "В норме", tone: "ok" },
+  clean: { label: "Без ошибок", tone: "ok" },
+  remarks: { label: "Замечания", tone: "warn" },
   risk: { label: "Риск", tone: "warn" },
   issues: { label: "Расхождения", tone: "crit" },
   pending: { label: "Нет сверки", tone: "muted" },
 };
 export const RESULT: Record<Result, { label: string; tone: Tone }> = {
   ok: { label: "Соответствует", tone: "ok" },
+  clean: { label: "Ошибки не найдены", tone: "ok" },
   warning: { label: "Замечания", tone: "warn" },
   critical: { label: "Расхождение", tone: "crit" },
   error: { label: "Ошибка чтения", tone: "warn" },

@@ -386,14 +386,16 @@ def project_summary(project, latest, today=None):
     issues = sum(c.issues_total for c in checks)
     compliance = round(100 * ok / total, 1) if total else None
     days_left = (project.deadline - today).days if project.deadline else None
-    if not checks or not total:
-        status = "pending"  # нечего сверять: нет проверок или чертежи открыты без расчёта
+    if not checks:
+        status = "pending"  # ещё ничего не проверено
     elif critical:
         status = "issues"
+    elif not total:  # без расчёта: проверки самих чертежей (размеры, марки, оси)
+        status = "remarks" if issues else "clean"
     elif days_left is not None and days_left <= 14 and (compliance or 0) < 90:
         status = "risk"
     else:
-        status = "ok"
+        status = "remarks" if issues else "ok"
     updated = max((d.updated_at for d in drawings), default=None)
     return dict(
         id=project.id, name=project.name, city=project.city, sections=project.sections,

@@ -235,7 +235,8 @@ export default function DrawingPage() {
             <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : note && !issues.length && !drawingChecked ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
             <div className="text-sm text-muted">
               {check?.error ? trServer(check.error) : note && !issues.length && !drawingChecked ? trServer(note)
-                : drawingChecked && !issues.length && noCalc ? tr("Проверки чертежа (размеры, марки, оси) ошибок не нашли") : check ? (issues.length
+                : drawingChecked && !issues.length ? <><span className="rounded bg-ok/15 px-1.5 py-0.5 font-semibold text-ok">{tr("Ошибки не найдены")}</span>
+                  {" "}{tr("· размеры, марки и оси проверены")}</> : check ? (issues.length
                 ? <>{tr("Обнаружено")} <span className="rounded bg-accent px-1.5 font-bold text-white">{issues.length}</span> {plural(issues.length)}</>
                 : tr("Расхождений с расчётом нет")) : tr("Сохраните чертёж в папку проекта")}
             </div>

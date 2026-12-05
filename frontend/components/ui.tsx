@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import type { Tone } from "@/lib/api";
 
 const TONES: Record<Tone, string> = {
-  ok: "bg-ok/[0.06] text-ok border-ok/20",
+  ok: "bg-ok/15 text-ok border-ok/30",
   warn: "bg-warn/[0.06] text-warn border-warn/20",
   crit: "bg-crit/[0.06] text-crit border-crit/20",
   accent: "bg-accent/[0.06] text-accent2 border-accent/20",

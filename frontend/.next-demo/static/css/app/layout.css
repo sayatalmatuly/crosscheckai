@@ -1093,6 +1093,12 @@
       border-color: color-mix(in oklab, var(--ok) 20%, transparent);
     }
   }
+  .border-ok\/30 {
+    border-color: var(--ok);
+    @supports (color: color-mix(in lab, red, red)) {
+      border-color: color-mix(in oklab, var(--ok) 30%, transparent);
+    }
+  }
   .border-ok\/40 {
     border-color: var(--ok);
     @supports (color: color-mix(in lab, red, red)) {
@@ -1274,6 +1280,12 @@
     background-color: var(--ok);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--ok) 10%, transparent);
+    }
+  }
+  .bg-ok\/15 {
+    background-color: var(--ok);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--ok) 15%, transparent);
     }
   }
   .bg-ok\/\[0\.06\] {

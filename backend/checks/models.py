@@ -133,7 +133,11 @@ class Check(models.Model):
         if self.error:
             return "convert" if self.error.startswith("Конвертация DWG") else "error"
         if self.note and not self.issues_total:
-            return "nocheck"  # без сверки с расчётом, но расхождения самого чертежа (размеры, оси) показываем
+            # чертёж проверен сам по себе (размеры, марки, оси) и ошибок нет — «Ошибки не найдены»;
+            # «Без сверки» остаётся для случаев, когда проверить не удалось (например, расчёт не прочитан)
+            if self.note.startswith(("Чертёж открыт без сверки", "На чертеже не найдено подписей", "Чертёж раздела")):
+                return "clean"
+            return "nocheck"
         if self.issues_critical:
             return "critical"
         return "warning" if self.issues_total else "ok"

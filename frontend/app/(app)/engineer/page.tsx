@@ -121,7 +121,7 @@ export default function EngineerDashboard() {
                     <td className="td pl-5"><span className="flex items-center gap-2 font-medium"><FileText size={16} className="text-muted" />{d.name}</span></td>
                     <td className="td text-muted">{d.section}</td>
                     <td className="td"><Badge tone={RESULT[d.result].tone} icon={d.result === "critical" || d.result === "warning"
-                      ? <AlertTriangle size={12} /> : d.result === "ok" ? <Check size={12} /> : null}>{tr(RESULT[d.result].label)}</Badge></td>
+                      ? <AlertTriangle size={12} /> : d.result === "ok" || d.result === "clean" ? <Check size={12} /> : null}>{tr(RESULT[d.result].label)}</Badge></td>
                     <td className="td text-muted">{fmtTime(d.checked_at)}</td>
                   </tr>
                 ))}

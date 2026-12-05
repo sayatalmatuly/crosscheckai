@@ -22,7 +22,7 @@ export function DrawingsTable({ rows, showProject = true }: { rows: DrawingRow[]
               {showProject && <td className="td text-muted">{d.project.name}</td>}
               <td className="td text-muted">{d.section}</td>
               <td className="td text-muted">{d.version}</td>
-              <td className="td"><Badge tone={RESULT[d.result].tone} icon={d.result === "critical" || d.result === "warning" ? <AlertTriangle size={12} /> : d.result === "ok" ? <Check size={12} /> : null}>{tr(RESULT[d.result].label)}</Badge></td>
+              <td className="td"><Badge tone={RESULT[d.result].tone} icon={d.result === "critical" || d.result === "warning" ? <AlertTriangle size={12} /> : d.result === "ok" || d.result === "clean" ? <Check size={12} /> : null}>{tr(RESULT[d.result].label)}</Badge></td>
               <td className="td">{fmtPct(d.compliance)}</td>
               <td className="td">{d.result === "pending" ? "—" : <>{d.issues}{d.critical > 0 && <span className="ml-1 text-xs text-crit">({d.critical} {tr("крит.)")}</span>}</>}</td>
               <td className="td pr-5 text-muted">{fmtTime(d.checked_at)}</td>

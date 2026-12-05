@@ -186,7 +186,7 @@ def dashboard(request):
 def project_status_counts(projects):
     """Каждый проект ровно в одной группе: критично / замечания / в норме."""
     crit = sum(x["status"] == "issues" for x in projects)
-    warn = sum(x["status"] == "risk" or (x["status"] == "ok" and x["issues"] > 0) for x in projects)
+    warn = sum(x["status"] in ("risk", "remarks") or (x["status"] == "ok" and x["issues"] > 0) for x in projects)
     return dict(ok=len(projects) - crit - warn, warn=warn, critical=crit)
 
 
