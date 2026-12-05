@@ -7,12 +7,12 @@ import { AlertTriangle, ChevronLeft, ChevronRight, CircleCheck, Clock, ExternalL
 import { apiFetch, ISSUE_STATUS, fmtPct, fmtTime, LEVEL, RESULT, usePoll, withToken, type Geometry, type IssueRow, type Result } from "@/lib/api";
 import { PlanViewer } from "@/components/PlanViewer";
 import { IssueWorkflow } from "@/components/IssueWorkflow";
-import { AiPanel, useAiScene } from "@/components/AiPanel";
+import { AiPanel } from "@/components/AiPanel";
+import { Ai3DView } from "@/components/Ai3DView";
 import dynamic from "next/dynamic";
 
 const PdfPages = dynamic(() => import("@/components/PdfPages"), { ssr: false });
 const Viewer3D = dynamic(() => import("@/components/Viewer3D").then((m) => m.Viewer3D), { ssr: false });
-const AiScene3D = dynamic(() => import("@/components/AiScene3D").then((m) => m.AiScene3D), { ssr: false });
 import { Badge, Empty, Loading, Offline, Ring, Thumb, DemoExample } from "@/components/ui";
 
 interface DrawingDetail {
@@ -26,7 +26,7 @@ interface DrawingDetail {
   /** листы-чертежи векторного PDF (номер страницы и название) */
   sheets?: { page: number; title: string; truncated?: boolean }[];
   /** ИИ-анализ PDF: есть ли извлечённые данные и 3D-сцена (версия меняется после каждого шага) */
-  ai?: { extracted: boolean; scene: boolean; version: string };
+  ai?: { extracted: boolean; scene: boolean; available?: boolean; version: string };
   meta: { space?: string; units?: number; truncated?: boolean; source?: string };
 }
 
@@ -160,7 +160,6 @@ export default function DrawingPage() {
   const sheets = data?.sheets ?? [];
   const isPdf = data?.kind === "pdf";
   const { geo, err: geoErr } = useGeometry(id, data?.geometry_version, Boolean(data?.has_geometry), isPdf ? sheetIdx : null);
-  const aiScene = useAiScene(Number(id), data?.ai?.version, Boolean(isPdf && data?.ai?.scene));
 
   // расхождение на другом листе PDF — переключаемся на его лист
   useEffect(() => {
@@ -182,6 +181,11 @@ export default function DrawingPage() {
   if (data.kind === "pdf" && !data.has_geometry) return <PdfView data={data} reload={reload} />;
   const { drawing, project, check, issues } = data;
   const page = sheets[sheetIdx]?.page;
+  // чертёж прочитан и проверен сам по себе (размеры, марки, оси); заметка лишь объясняет, почему нет сверки с расчётом
+  const note = check?.note ?? "";
+  const noCalc = note.startsWith("Чертёж открыт без сверки");
+  const drawingChecked = Boolean(check && !check.error && (!note || noCalc || note.startsWith("Чертёж раздела")
+    || note.startsWith("На чертеже не найдено подписей")));
   const onSheet = isPdf ? issues.filter((i) => i.details?.sheet === page) : issues;
   const remarks = issues.filter((i) => i.level !== "critical");
   const list = tab === "remarks" ? remarks : issues;
@@ -226,15 +230,18 @@ export default function DrawingPage() {
           </div>
         </section>
         <section className={`card flex items-center gap-4 p-4 ${check?.critical ? "card-glow" : ""}`}>
-          {check?.error || check?.note ? <AlertTriangle className="text-warn" size={30} /> : <CircleCheck className={issues.length ? "text-accent2" : "text-ok"} size={30} />}
+          {check?.error || (note && !drawingChecked) ? <AlertTriangle className="text-warn" size={30} /> : <CircleCheck className={issues.length ? "text-accent2" : "text-ok"} size={30} />}
           <div className="flex-1">
-            <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : check.note && !issues.length ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
+            <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : note && !issues.length && !drawingChecked ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
             <div className="text-sm text-muted">
-              {check?.error ? trServer(check.error) : check?.note && !issues.length ? trServer(check.note) : check ? (issues.length
+              {check?.error ? trServer(check.error) : note && !issues.length && !drawingChecked ? trServer(note)
+                : drawingChecked && !issues.length && noCalc ? tr("Проверки чертежа (размеры, марки, оси) ошибок не нашли") : check ? (issues.length
                 ? <>{tr("Обнаружено")} <span className="rounded bg-accent px-1.5 font-bold text-white">{issues.length}</span> {plural(issues.length)}</>
                 : tr("Расхождений с расчётом нет")) : tr("Сохраните чертёж в папку проекта")}
             </div>
-            {check?.note && issues.length > 0 && <div className="mt-0.5 text-xs text-muted">{trServer(check.note)}</div>}
+            {note && (issues.length > 0 || drawingChecked) && <div className="mt-0.5 text-xs text-muted">{noCalc
+              ? tr("Сверка с расчётом не выполнена: нет файла расчёта (calc.csv / calc.xlsx). Для PDF расчёт можно извлечь через ИИ.")
+              : trServer(note)}</div>}
           </div>
           <Ring value={check?.compliance ?? 0} size={72} label={fmtPct(check?.compliance)} sub={tr(tr("Соответствие"))} />
         </section>
@@ -276,15 +283,16 @@ export default function DrawingPage() {
                 <div className="max-w-md">{check?.error || tr("Проверка запустится автоматически после сохранения файла.")}</div>
               </div>
             ) : view === "pdf" ? <div className="h-full min-h-[460px] overflow-hidden rounded-xl border border-line"><PdfPages url={data.file_url} /></div>
-              : view === "3d" && isPdf ? (aiScene && aiScene.objects.length ? <AiScene3D scene={aiScene} /> : (
-                <div className="flex h-full min-h-[460px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-6 text-center text-sm text-muted">
-                  <div className="font-semibold text-fg">{tr("3D для PDF строит ИИ")}</div>
-                  <div className="max-w-md">{tr("Ниже, в блоке «ИИ-анализ PDF», нажмите «Проанализировать ИИ», затем «Построить 3D (ИИ)».")}</div>
-                </div>))
+              : view === "3d" ? (
+                <Ai3DView drawingId={drawing.id} isPdf={isPdf} ai={data.ai} onBuilt={reload}
+                  fallback={!isPdf && !geo ? <Loading label={tr("Загружаю чертёж…")} /> : isPdf || !geo
+                    ? <div className="flex h-full min-h-[460px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-6 text-center text-sm text-muted">
+                        <div className="font-semibold text-fg">{tr("3D для PDF строит ИИ")}</div>
+                        <div className="max-w-md">{tr("Модель появится здесь, когда ИИ прочитает PDF и построит её.")}</div>
+                      </div>
+                    : <Viewer3D geometry={geo} issues={issues} selected={selected} onSelect={pick} />} />)
               : !geo ? <Loading label={geoErr ? tr("Не удалось загрузить чертёж: {e}", { e: geoErr }) : tr("Загружаю чертёж…")} />
-              : view === "2d"
-              ? <PlanViewer geometry={geo} issues={onSheet} selected={selected} onSelect={pick} focus={focus} />
-              : <Viewer3D geometry={geo} issues={issues} selected={selected} onSelect={pick} />}
+              : <PlanViewer geometry={geo} issues={onSheet} selected={selected} onSelect={pick} focus={focus} />}
           </div>
         </section>
 
@@ -320,7 +328,7 @@ export default function DrawingPage() {
                 <Badge tone={LEVEL[i.level].tone}>{tr(LEVEL[i.level].label)}</Badge>
               </button>
             ))}
-            {tab !== "history" && !list.length && <Empty>{check?.error ? tr("Файл не прочитан") : check?.note ? tr("Сверка не выполнялась") : check ? tr("Расхождений нет — чертёж соответствует расчёту") : tr("Нет данных")}</Empty>}
+            {tab !== "history" && !list.length && <Empty>{check?.error ? tr("Файл не прочитан") : drawingChecked && note ? tr("Ошибок в чертеже не найдено") : note ? tr("Сверка не выполнялась") : check ? tr("Расхождений нет — чертёж соответствует расчёту") : tr("Нет данных")}</Empty>}
           </div>
         </section>
 
@@ -368,9 +376,10 @@ export default function DrawingPage() {
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-sm text-muted">
-              {check?.error || check?.note ? <AlertTriangle size={36} className="text-warn" /> : <CircleCheck size={36} className="text-ok" />}
-              <span className="max-w-[240px]">{check?.error || trServer(check?.note) || (check ? tr("Все элементы чертежа совпадают с расчётом") : tr("Ожидает первой проверки"))}</span>
-              {check?.note && !check.note.startsWith("Чертёж раздела") && <span className="max-w-[240px] text-xs">{tr("Положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».")}</span>}
+              {check?.error || (note && !drawingChecked) ? <AlertTriangle size={36} className="text-warn" /> : <CircleCheck size={36} className="text-ok" />}
+              <span className="max-w-[240px]">{check?.error || (drawingChecked && note ? tr("Проверки чертежа (размеры, марки, оси) ошибок не нашли") : trServer(note))
+                || (check ? tr("Все элементы чертежа совпадают с расчётом") : tr("Ожидает первой проверки"))}</span>
+              {noCalc && <span className="max-w-[240px] text-xs">{tr("Для сверки с расчётом положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».")}</span>}
             </div>
           )}
         </section>

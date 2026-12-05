@@ -121,8 +121,9 @@ Keep quotes short (under 80 characters). Write summary and notes in Russian."""
 SCENE_SYSTEM = """You build a simple 3D structural model of a building from extracted engineering data.
 Coordinates in metres: X and Y in plan (X along the numbered axes, Y along the lettered axes, origin at \
 the first axes), Z up from level ±0.000. Each object is a box: centre x/y, bottom z, sizes sx/sy/sz.
-Place columns at axis intersections or where the data says; beams between columns at the top of each floor; \
-slabs over the grid; foundations below zero. Use given sizes (mm → m). When something is missing, make a \
+Place columns at axis intersections or where the data says (columns_mm gives column centres and sizes found \
+on the drawing, in mm from the grid origin); walls along walls_mm segments; beams between columns at the top \
+of each floor; slabs over outline_mm or the grid; foundations below zero. Keep it simple and readable. Use given sizes (mm → m). When something is missing, make a \
 reasonable engineering assumption and list it in assumptions (in Russian). Mark issue=true for elements \
 listed as having discrepancies. Keep the model under 400 objects; repeat typical floors only if floors are given. \
 Write title, description, assumptions and notes in Russian."""
@@ -223,7 +224,9 @@ def scene(data, issues=()):
     t0 = time.time()
     payload = dict(grid=data.get("grid"), floors=data.get("floors"), floor_height_mm=data.get("floor_height_mm"),
                    levels=data.get("levels"), elements=data.get("elements"), document_type=data.get("document_type"),
+                   columns_mm=data.get("columns_mm"), walls_mm=data.get("walls_mm"), outline_mm=data.get("outline_mm"),
                    discrepancies=[dict(element=i["element"], title=i["title"]) for i in issues][:80])
+    payload = {k: v for k, v in payload.items() if v not in (None, [], {})}
     content = [{"type": "input_text", "text": "Данные здания (JSON):\n" + json.dumps(payload, ensure_ascii=False)
                 + "\n\nПострой 3D-модель несущих конструкций по схеме."}]
     out, usage = _call(SCENE_SYSTEM, content, SCENE_SCHEMA, 48000, "low", "building_scene")
@@ -318,3 +321,73 @@ def plan_geometry(data):
     return dict(lines=lines, polys=polys, circles=circles, texts=texts, bounds=[-3500, -3000, W + 3000, H + 3500],
                 axes={"x": [[n, v] for n, v in gx], "y": [[n, v] for n, v in gy]}, space="по данным ИИ", units=4,
                 truncated=False)
+
+
+def dxf_summary(geo, section="", floors=None, floor_height_m=None):
+    """Компактная выжимка DXF для ИИ (вместо мегабайтов геометрии): оси с шагами, колонны, стены,
+    габарит, марки элементов, отметки. Координаты — мм от пересечения первых осей."""
+    import re
+    from .checker import _labels, locate
+    units = geo.get("units") or 0
+    x0, y0, x1, y1 = geo.get("bounds") or [0, 0, 1, 1]
+    axes = geo.get("axes") or {"x": [], "y": []}
+    # единицы в заголовке DXF часто неверны (мм в файле «в метрах», план 1:100 в листе) — масштаб берём
+    # по шагу осей (обычно 1,2–18 м), а если осей нет — по заголовку и размеру чертежа
+    steps = sorted(b - a for c in ("x", "y") for a, b in zip(sorted(v for _, v in axes.get(c) or []),
+                                                               sorted(v for _, v in axes.get(c) or [])[1:]) if b - a > 0)
+    med = steps[len(steps) // 2] if steps else None
+    k = next((f for f in (1.0, 10.0, 100.0, 1000.0, 25.4) if med and 1200 <= med * f <= 18000), None)
+    if k is None:
+        k = {1: 25.4, 2: 304.8, 4: 1.0, 5: 10.0}.get(units) or (1000.0 if max(x1 - x0, y1 - y0) < 500 else 1.0)
+    ax, ay = axes.get("x") or [], axes.get("y") or []
+    ox = min((a[1] for a in ax), default=x0)
+    oy = min((a[1] for a in ay), default=y0)
+    mm = lambda v, o: round((v - o) * k)  # noqa: E731
+    grid = dict(x=[dict(name=n, offset_mm=mm(v, ox)) for n, v in ax], y=[dict(name=n, offset_mm=mm(v, oy)) for n, v in ay])
+    cols, seen = [], set()
+    for p in geo.get("polys") or []:
+        pts = p.get("points") or []
+        if not p.get("closed") or len(pts) < 4 or re.search(r"ОС|AXIS|GRID", p.get("layer", ""), re.I):
+            continue
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        w, d = (max(xs) - min(xs)) * k, (max(ys) - min(ys)) * k
+        if 150 <= w <= 1500 and 150 <= d <= 1500:
+            c = (mm((max(xs) + min(xs)) / 2, ox), mm((max(ys) + min(ys)) / 2, oy))
+            key = (round(c[0] / 50), round(c[1] / 50))
+            if key not in seen:
+                seen.add(key)
+                cols.append([c[0], c[1], round(w), round(d)])
+    walls = []
+    for x_1, y_1, x_2, y_2, layer in geo.get("lines") or []:
+        if re.search(r"СТЕН|WALL", layer, re.I) and ((x_2 - x_1) ** 2 + (y_2 - y_1) ** 2) ** 0.5 * k > 1000:
+            walls.append([mm(x_1, ox), mm(y_1, oy), mm(x_2, ox), mm(y_2, oy)])
+    for p in geo.get("polys") or []:
+        if re.search(r"СТЕН|WALL", p.get("layer", ""), re.I):
+            pts = p["points"]
+            walls += [[mm(a[0], ox), mm(a[1], oy), mm(b[0], ox), mm(b[1], oy)] for a, b in zip(pts, pts[1:])]
+    if ax and ay:
+        outline = [0, 0, mm(max(a[1] for a in ax), ox), mm(max(a[1] for a in ay), oy)]
+        gx = [g["offset_mm"] for g in grid["x"]]
+        gy = [g["offset_mm"] for g in grid["y"]]
+        # колонна — у пересечения осей (значки и мебель того же размера отбрасываем)
+        cols = [c for c in cols if min(abs(c[0] - v) for v in gx) <= 700 and min(abs(c[1] - v) for v in gy) <= 700]
+    else:
+        outline = [mm(x0, ox), mm(y0, oy), mm(x1, ox), mm(y1, oy)]
+    pad = 3000
+    inside = lambda x, y: outline[0] - pad <= x <= outline[2] + pad and outline[1] - pad <= y <= outline[3] + pad  # noqa: E731
+    cols = [c for c in cols if inside(c[0], c[1])]
+    walls = [w for w in walls if inside(w[0], w[1]) and inside(w[2], w[3])]
+    elements = []
+    for it in _labels(geo).values():
+        loc = locate(it["x"], it["y"], axes)
+        m = re.match(r"Ось (.+)/(.+)", loc or "")
+        elements.append(dict(mark=it["name"], kind=it["type"], origin="drawing", b_mm=it["b"], h_mm=it["h"],
+                             n_bars=it["n"], d_bar_mm=it["d"], axis_x=m.group(1) if m else None,
+                             axis_y=m.group(2) if m else None, x_mm=mm(it["x"], ox), y_mm=mm(it["y"], oy)))
+    levels = sorted({float(t[3].replace(",", ".")) for t in geo.get("texts") or []
+                     if re.fullmatch(r"[+\-±]?\d{1,2}[.,]\d{3}", t[3].strip().replace("±", ""))})[:20]
+    return dict(document_type=f"DXF, раздел {section}".strip(", "), grid=grid, floors=floors,
+                floor_height_mm=round(floor_height_m * 1000) if floor_height_m else None,
+                levels=[dict(name=f"{v:+.3f}", value_m=v, page=0) for v in levels], elements=elements[:150],
+                columns_mm=cols[:250], walls_mm=walls[:200], outline_mm=outline)
+

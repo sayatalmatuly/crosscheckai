@@ -266,8 +266,10 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
 def ai_for_file(drawing, path):
     """Сохранённый ИИ-анализ чертежа, если он сделан по этому же файлу (по хэшу); иначе None."""
     state = (drawing.geometry or {}).get("ai") if drawing.pk else None
-    if not state or not path or drawing.kind != "pdf":
+    if not state or not path:
         return None
+    if drawing.kind != "pdf":  # DXF: 3D от ИИ строится по геометрии этой версии файла
+        return state if state.get("mtime") is not None and abs(state["mtime"] - (drawing.file_mtime or 0)) < 0.01 else None
     from . import ai
     try:
         return state if state.get("extract", {}).get("hash") == ai.file_hash(path) else None

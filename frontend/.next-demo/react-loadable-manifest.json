@@ -1,0 +1,55 @@
+{
+  "app/(app)/drawings/[id]/page.tsx -> @/components/PdfPages": {
+    "id": "app/(app)/drawings/[id]/page.tsx -> @/components/PdfPages",
+    "files": [
+      "static/chunks/_app-pages-browser_components_PdfPages_tsx.js"
+    ]
+  },
+  "app/(app)/drawings/[id]/page.tsx -> @/components/Viewer3D": {
+    "id": "app/(app)/drawings/[id]/page.tsx -> @/components/Viewer3D",
+    "files": [
+      "static/chunks/_app-pages-browser_components_Viewer3D_tsx.js"
+    ]
+  },
+  "app/(app)/projects/[id]/page.tsx -> @/components/SiteMap": {
+    "id": "app/(app)/projects/[id]/page.tsx -> @/components/SiteMap",
+    "files": [
+      "static/css/_app-pages-browser_components_SiteMap_tsx.css",
+      "static/chunks/_app-pages-browser_components_SiteMap_tsx.js"
+    ]
+  },
+  "components/Ai3DView.tsx -> ./AiScene3D": {
+    "id": "components/Ai3DView.tsx -> ./AiScene3D",
+    "files": [
+      "static/chunks/_app-pages-browser_components_AiScene3D_tsx.js"
+    ]
+  },
+  "components/PdfPages.tsx -> pdfjs-dist": {
+    "id": "components/PdfPages.tsx -> pdfjs-dist",
+    "files": [
+      "static/chunks/_app-pages-browser_node_modules_pdfjs-dist_build_pdf_mjs.js"
+    ]
+  },
+  "node_modules/@supabase/auth-js/dist/module/lib/helpers.js -> @supabase/node-fetch": {
+    "id": "node_modules/@supabase/auth-js/dist/module/lib/helpers.js -> @supabase/node-fetch",
+    "files": []
+  },
+  "node_modules/@supabase/functions-js/dist/module/helper.js -> @supabase/node-fetch": {
+    "id": "node_modules/@supabase/functions-js/dist/module/helper.js -> @supabase/node-fetch",
+    "files": []
+  },
+  "node_modules/@supabase/realtime-js/dist/module/RealtimeClient.js -> @supabase/node-fetch": {
+    "id": "node_modules/@supabase/realtime-js/dist/module/RealtimeClient.js -> @supabase/node-fetch",
+    "files": []
+  },
+  "node_modules/@supabase/realtime-js/dist/module/RealtimeClient.js -> ws": {
+    "id": "node_modules/@supabase/realtime-js/dist/module/RealtimeClient.js -> ws",
+    "files": [
+      "static/chunks/_app-pages-browser_node_modules_ws_browser_js.js"
+    ]
+  },
+  "node_modules/@supabase/storage-js/dist/module/lib/helpers.js -> @supabase/node-fetch": {
+    "id": "node_modules/@supabase/storage-js/dist/module/lib/helpers.js -> @supabase/node-fetch",
+    "files": []
+  }
+}

@@ -639,7 +639,18 @@ export const DICT: Record<"kk" | "en", Record<string, string>> = {
   "ИИ отказался обрабатывать этот документ": "ЖИ бұл құжатты өңдеуден бас тартты",
   "ИИ вернул неполный ответ — попробуйте ещё раз": "ЖИ толық емес жауап қайтарды — қайта көріңіз",
   "Ответ ИИ не поместился — документ слишком большой для одного запроса": "ЖИ жауабы сыймады — құжат бір сұранысқа тым үлкен",
-  "сначала ИИ должен прочитать PDF": "алдымен ЖИ PDF-ті оқуы керек"
+  "сначала ИИ должен прочитать PDF": "алдымен ЖИ PDF-ті оқуы керек",
+  "Проверки чертежа (размеры, марки, оси) ошибок не нашли": "Сызбаны тексеру (өлшемдер, маркалар, осьтер) қате таппады",
+  "Сверка с расчётом не выполнена: нет файла расчёта (calc.csv / calc.xlsx). Для PDF расчёт можно извлечь через ИИ.": "Есеппен салыстыру орындалмады: есеп файлы жоқ (calc.csv / calc.xlsx). PDF үшін есепті ЖИ арқылы шығаруға болады.",
+  "Ошибок в чертеже не найдено": "Сызбадан қате табылмады",
+  "ИИ строит 3D-модель… обычно 1–2 минуты": "ЖИ 3D-модель құрып жатыр… әдетте 1–2 минут",
+  "ИИ не настроен (нет OPENAI_API_KEY) — показана модель, построенная алгоритмом": "ЖИ бапталмаған (OPENAI_API_KEY жоқ) — алгоритм құрған модель көрсетілген",
+  "Загружаю 3D-модель ИИ…": "ЖИ 3D-моделін жүктеп жатырмын…",
+  "Повторить": "Қайталау",
+  "Модель появится здесь, когда ИИ прочитает PDF и построит её.": "ЖИ PDF-ті оқып, модельді құрғанда ол осында пайда болады.",
+  "для DXF ИИ строит только 3D-модель": "DXF үшін ЖИ тек 3D-модель құрады",
+  "чертёж ещё не прочитан": "сызба әлі оқылмады",
+  "Для сверки с расчётом положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».": "Есеппен салыстыру үшін жоба қалтасына calc.csv / calc.xlsx салып, сызбадағы элементтерді «К-3 400x400 4Ø20» түрінде белгілеңіз."
  },
  "en": {
   "Как работает": "How it works",
@@ -1280,6 +1291,17 @@ export const DICT: Record<"kk" | "en", Record<string, string>> = {
   "ИИ отказался обрабатывать этот документ": "The AI declined to process this document",
   "ИИ вернул неполный ответ — попробуйте ещё раз": "The AI returned an incomplete answer — try again",
   "Ответ ИИ не поместился — документ слишком большой для одного запроса": "The AI answer did not fit — the document is too large for one request",
-  "сначала ИИ должен прочитать PDF": "the AI must read the PDF first"
+  "сначала ИИ должен прочитать PDF": "the AI must read the PDF first",
+  "Проверки чертежа (размеры, марки, оси) ошибок не нашли": "Drawing checks (dimensions, marks, grid) found no errors",
+  "Сверка с расчётом не выполнена: нет файла расчёта (calc.csv / calc.xlsx). Для PDF расчёт можно извлечь через ИИ.": "No comparison with the calculation: there is no calculation file (calc.csv / calc.xlsx). For PDFs the calculation can be extracted with AI.",
+  "Ошибок в чертеже не найдено": "No errors found in the drawing",
+  "ИИ строит 3D-модель… обычно 1–2 минуты": "AI is building the 3D model… usually 1–2 minutes",
+  "ИИ не настроен (нет OPENAI_API_KEY) — показана модель, построенная алгоритмом": "AI is not configured (no OPENAI_API_KEY) — showing the model built by the algorithm",
+  "Загружаю 3D-модель ИИ…": "Loading the AI 3D model…",
+  "Повторить": "Retry",
+  "Модель появится здесь, когда ИИ прочитает PDF и построит её.": "The model will appear here once the AI reads the PDF and builds it.",
+  "для DXF ИИ строит только 3D-модель": "for DXF the AI only builds the 3D model",
+  "чертёж ещё не прочитан": "the drawing has not been read yet",
+  "Для сверки с расчётом положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».": "To compare with the calculation, put calc.csv / calc.xlsx in the project folder and label elements on the drawing like «К-3 400x400 4Ø20»."
  }
 };

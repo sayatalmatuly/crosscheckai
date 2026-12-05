@@ -339,6 +339,7 @@ def drawings(request):
 
 @api_view(["GET"])
 def drawing_detail(request, pk):
+    from . import ai as AI
     org = S.current_org()
     d = get_object_or_404(Drawing.objects.select_related("project").defer("geometry"), pk=pk, project__organization=org)
     # из геометрии (это могут быть мегабайты) берём только служебные поля — страница опрашивается часто
@@ -366,6 +367,7 @@ def drawing_detail(request, pk):
         has_geometry=bool(g.get("geometry__bounds")),
         sheets=g.get("geometry__sheet_list") or [],
         ai=dict(extracted=bool(g.get("geometry__ai__extract__at")), scene=bool(g.get("geometry__ai__scene__at")),
+                available=AI.available(),
                 version=f'{g.get("geometry__ai__extract__at") or 0}-{g.get("geometry__ai__scene__at") or 0}'),
         kind=d.kind, file_url=f"/api/drawings/{d.id}/file",
         meta=dict(space=g.get("geometry__space"), units=g.get("geometry__units"),
@@ -417,7 +419,24 @@ def drawing_ai(request, pk):
     if request.method == "GET":
         return Response(_ai_view(d))
     if d.kind != "pdf":
-        return Response({"error": "ИИ-анализ работает с PDF"}, status=status.HTTP_400_BAD_REQUEST)
+        # DXF: ИИ строит 3D по компактной выжимке геометрии (оси, колонны, стены, марки) — файл не нужен
+        if request.data.get("step") != "scene":
+            return Response({"error": "для DXF ИИ строит только 3D-модель"}, status=status.HTTP_400_BAD_REQUEST)
+        if not (d.geometry or {}).get("bounds"):
+            return Response({"error": "чертёж ещё не прочитан"}, status=status.HTTP_400_BAD_REQUEST)
+        site = d.project.site or {}
+        last = d.latest_check()
+        issues = [dict(element=i.element, title=i.title) for i in last.issues.all()] if last else []
+        try:
+            data = ai.dxf_summary(d.geometry, d.section, site.get("floors"), site.get("floor_height"))
+            sc = ai.scene(data, issues)
+        except ai.AIError as e:
+            return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+        d.geometry = dict(d.geometry, ai=dict(scene=sc, mtime=d.file_mtime, source="dxf"))
+        d.save(update_fields=["geometry"])
+        Activity.objects.create(organization=org, actor=S.current_profile(), project=d.project, target=d.name,
+                                action="ИИ построил 3D-модель")
+        return Response(_ai_view(d))
     folder = S.local_project_dir(d.project) if d.project.folder else None
     path = (S.settings.PROJECTS_DIR / d.path).resolve()
     if not d.path or S.settings.PROJECTS_DIR.resolve() not in path.parents or not path.exists():
