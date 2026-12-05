@@ -3,10 +3,51 @@ import { tr, trServer } from "@/lib/i18n";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { ArrowRight, Building2, ChevronDown, ChevronRight, Globe, LayoutGrid, Mail, Monitor, Moon, Pencil, Phone, Sun, User } from "lucide-react";
+import { ArrowRight, AtSign, Building2, ChevronDown, ChevronRight, Globe, LayoutGrid, Mail, Monitor, Moon, Pencil, Phone, Sun, User } from "lucide-react";
 import { fmtTime, send, STATUS, usePoll, type Me } from "@/lib/api";
 import { BuildingArt } from "@/components/BuildingArt";
+import { UsernameHint, useUsernameCheck } from "@/components/AuthCard";
+import { useAuth } from "@/lib/auth";
 import { Badge, Card, Loading, Offline, Thumb } from "@/components/ui";
+
+/** Смена почты: с Supabase — через Supabase Auth (письма для подтверждения), в демо — сразу. */
+function EmailRow({ email, onSaved }: { email: string; onSaved: () => void }) {
+  const { changeEmail, mode } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (value.trim().toLowerCase() === email.toLowerCase()) { setMsg({ ok: false, text: tr("Это ваша текущая почта") }); return; }
+    setBusy(true); setMsg(null);
+    try {
+      const pending = await changeEmail(value);
+      if (mode === "demo") await send("/api/me", "PATCH", { email: value.trim().toLowerCase() });
+      setMsg({ ok: true, text: pending
+        ? tr("Письма для подтверждения отправлены на старую и новую почту. Почта сменится после перехода по ссылке.")
+        : tr("Почта изменена") });
+      setOpen(false); setValue(""); onSaved();
+    } catch (x) { setMsg({ ok: false, text: tr((x as Error).message) }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="py-3 text-sm">
+      <div className="flex items-center gap-3">
+        <Mail size={17} className="text-muted" /><span className="flex-1 text-muted">{tr("Почта")}</span>
+        <span>{email || "—"}</span>
+        {!open && <button className="text-xs font-semibold text-accent2 hover:underline" onClick={() => { setOpen(true); setMsg(null); }}>{tr("Сменить")}</button>}
+      </div>
+      {open && (
+        <form onSubmit={submit} className="mt-2 flex flex-wrap items-center justify-end gap-2">
+          <input className="input max-w-xs py-1.5" type="email" required autoFocus placeholder={tr("Новая почта")} value={value} onChange={(e) => setValue(e.target.value)} />
+          <button type="button" className="btn" onClick={() => setOpen(false)}>{tr("Отмена")}</button>
+          <button className="btn-primary" disabled={busy}>{busy ? tr("Отправляем…") : tr("Сменить почту")}</button>
+        </form>
+      )}
+      {msg && <p className={`mt-2 text-right text-xs ${msg.ok ? "text-ok" : "text-crit"}`}>{msg.text}</p>}
+    </div>
+  );
+}
 
 function OrganizationCard({ org, onSaved }: { org: Me["organization"]; onSaved: () => void }) {
   const [edit, setEdit] = useState(false);
@@ -57,12 +98,14 @@ function Profile() {
   const params = useSearchParams();
   const [tab, setTab] = useState(0);
   const [edit, setEdit] = useState(false);
-  const [form, setForm] = useState({ full_name: "", email: "", phone: "", position: "" });
+  const [form, setForm] = useState({ full_name: "", username: "", phone: "", position: "" });
+  const [formErr, setFormErr] = useState("");
+  const usernameCheck = useUsernameCheck(edit ? form.username : "", data?.profile.username ?? "");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => { if (params.get("tab") === "settings") setTab(0); }, [params]);
   useEffect(() => {
-    if (data && !edit) setForm({ full_name: data.profile.full_name, email: data.profile.email, phone: data.profile.phone, position: data.profile.position });
+    if (data && !edit) setForm({ full_name: data.profile.full_name, username: data.profile.username ?? "", phone: data.profile.phone, position: data.profile.position });
   }, [data, edit]);
 
   if (!data) return <><Offline message={error} /><Loading /></>;
@@ -115,18 +158,28 @@ function Profile() {
               edit ? (
                 <div className="flex gap-2">
                   <button className="btn" onClick={() => setEdit(false)}>{tr("Отмена")}</button>
-                  <button className="btn-primary" disabled={saving} onClick={async () => { await patch(form); setEdit(false); }}>{tr("Сохранить")}</button>
+                  <button className="btn-primary" disabled={saving || !!usernameCheck.error || usernameCheck.checking} onClick={async () => {
+                    setFormErr("");
+                    try { await patch(form); setEdit(false); } catch (x) { setFormErr(tr((x as Error).message)); }
+                  }}>{tr("Сохранить")}</button>
                 </div>
               ) : <button className="btn" onClick={() => setEdit(true)}><Pencil size={14} /> {tr("Редактировать")}</button>
             }>
               <div className="divide-y divide-line">
-                {([[tr("Полное имя"), "full_name", User], [tr("Должность"), "position", User], [tr("Почта"), "email", Mail], [tr("Телефон"), "phone", Phone]] as const).map(([label, key, Icon]) => (
+                {([[tr("Полное имя"), "full_name", User], [tr("Логин"), "username", AtSign], [tr("Должность"), "position", User], [tr("Телефон"), "phone", Phone]] as const).map(([label, key, Icon]) => (
                   <div key={key} className="flex items-center gap-3 py-3 text-sm">
                     <Icon size={17} className="text-muted" /><span className="flex-1 text-muted">{tr(label)}</span>
-                    {edit ? <input className="input max-w-xs py-1.5" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
-                      : <span>{p[key] || "—"}</span>}
+                    {edit ? (
+                      <span className="flex max-w-xs flex-col items-end">
+                        <input className="input py-1.5" value={form[key]} autoCapitalize={key === "username" ? "none" : undefined}
+                          onChange={(e) => setForm({ ...form, [key]: key === "username" ? e.target.value.toLowerCase() : e.target.value })} />
+                        {key === "username" && <UsernameHint check={usernameCheck} />}
+                      </span>
+                    ) : <span>{p[key] || "—"}</span>}
                   </div>
                 ))}
+                {formErr && <p className="py-2 text-right text-xs text-crit">{formErr}</p>}
+                <EmailRow email={p.email} onSaved={reload} />
                 <div className="flex items-center gap-3 py-3 text-sm">
                   <Globe size={17} className="text-muted" /><span className="flex-1 text-muted">{tr("Язык интерфейса")}</span>
                   <span className="flex items-center gap-1">{tr("Русский")} <ChevronDown size={14} className="text-muted" /></span>

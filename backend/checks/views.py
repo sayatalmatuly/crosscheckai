@@ -87,15 +87,29 @@ def me(request):
     p = S.current_profile()
     org = p.organization
     if request.method == "PATCH":
-        for f in ("full_name", "position", "email", "phone", "language", "theme", "density", "animations"):
+        from .accounts import normalize_username, set_user_metadata, username_problem
+        from .auth import auth_enabled
+        fields = ["full_name", "position", "phone", "language", "theme", "density", "animations"]
+        if not auth_enabled():
+            fields.append("email")  # с Supabase почта меняется только через Supabase Auth (с подтверждением)
+        for f in fields:
             if f in request.data:
                 setattr(p, f, request.data[f])
+        if "username" in request.data:
+            u = normalize_username(request.data["username"])
+            if u != p.username:
+                problem = username_problem(u, exclude_profile=p)
+                if problem:
+                    return Response({"error": problem, "field": "username"}, status=status.HTTP_400_BAD_REQUEST)
+                p.username = u
+                if p.auth_id:
+                    set_user_metadata(p.auth_id, {"username": u})
         p.save()
     latest = S.latest_checks(org)
     projects = [S.project_summary(pr, latest) for pr in org.projects.exclude(phase="done")]
     return Response(dict(
         profile=dict(id=p.id, full_name=p.full_name, initials=p.initials, position=p.position,
-                     email=p.email, phone=p.phone, language=p.language, theme=p.theme,
+                     email=p.email, username=p.username, phone=p.phone, language=p.language, theme=p.theme,
                      density=p.density, animations=p.animations),
         organization=org_row(org),
         nav=nav_counts(org, latest),

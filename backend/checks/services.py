@@ -38,6 +38,28 @@ def current_org():
     return org
 
 
+def _sync_from_claims(p, claims):
+    """Почта в профиле = почта в Supabase Auth (после подтверждения смены она приходит в новом токене);
+    логин из user_metadata подхватывается, если в профиле его ещё нет и он свободен."""
+    from django.db import IntegrityError
+    changed = []
+    email = (claims.get("email") or "").strip().lower()
+    if email and p.email.lower() != email:
+        p.email = email
+        changed.append("email")
+    meta_u = str((claims.get("user_metadata") or {}).get("username") or "").strip().lower()
+    if not p.username and meta_u:
+        from .accounts import username_problem
+        if username_problem(meta_u, exclude_profile=p) is None:
+            p.username = meta_u
+            changed.append("username")
+    if changed:
+        try:
+            p.save(update_fields=changed)
+        except IntegrityError:
+            pass
+
+
 def current_profile():
     """Профиль вошедшего пользователя Supabase (создаётся при первом входе) или демо-профиль."""
     from .auth import current_claims
@@ -57,6 +79,7 @@ def current_profile():
                 p = Profile.objects.create(organization=org, auth_id=claims["sub"], email=email,
                                            full_name=meta.get("full_name") or (email.split("@")[0] if email else "Пользователь"),
                                            position=meta.get("position", ""))
+        _sync_from_claims(p, claims)
         return p
     p = Profile.objects.filter(is_current=True).first() or Profile.objects.first()
     if p is None:

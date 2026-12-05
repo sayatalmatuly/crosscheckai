@@ -68,6 +68,23 @@
 6. Перезапустите `./run.sh`.
 
 С ключами все `/api/*` требуют вход; при первом входе пользователь получает профиль в бюро.
+
+**Логин и почта.**
+- При регистрации задаётся **логин**: 3–30 символов, латиница, цифры, `.`, `-`, `_`, без учёта регистра.
+  Занятость проверяется на лету. Логин хранится в профиле (`checks_profile.username`) и в `user_metadata.username`.
+- Войти можно **по почте или по логину** (поле «Почта или логин»). Для логина почту находит Django на сервере и сам
+  получает сессию у Supabase Auth, а браузеру отдаёт только токены. На неверный логин и неверный пароль ответ
+  одинаковый. Попытки ограничены по IP и по логину.
+- «Забыли пароль» тоже принимает логин; ответ одинаковый, есть такой аккаунт или нет.
+- **Смена почты** (Профиль → Почта → «Сменить») идёт через Supabase Auth. Supabase шлёт письма для подтверждения
+  (при включённом *Secure email change* — на старую и новую почту). После перехода по ссылке почта в профиле
+  обновится сама. Без Supabase (демо) почта меняется сразу.
+- Что настроить в Supabase: Authentication → URL Configuration → Redirect URLs — добавить `<сайт>/profile`
+  (для ссылки смены почты) рядом с `/dashboard` и `/reset-password`. Authentication → Sign In / Providers → Email
+  → *Secure email change* — по желанию: если выключено, письмо придёт только на новую почту.
+- Для входа по логину бэкенду нужен публичный ключ: `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (на Vercel он общий
+  для сервисов) или `SUPABASE_PUBLISHABLE_KEY` в `backend/.env`. Для синхронизации логина с `user_metadata` и
+  входа после смены почты нужен `SUPABASE_SECRET_KEY`.
 Чертежи остаются на сервере бюро — в Supabase хранятся только учётные записи (и данные, если задан `DATABASE_URL`).
 
 ## Миграция базы в Supabase
@@ -122,7 +139,8 @@ backend/.venv/bin/python backend/manage.py migrate
 
 Порядок:
 1. **SQL-миграции в Supabase** (SQL Editor, по очереди): `20261205030000_init_crosscheck.sql`,
-   `20261205030100_supabase_auth_rls.sql`, `20261205040000_storage.sql` (бакеты `drawings`, `reports`, `cache`).
+   `20261205030100_supabase_auth_rls.sql`, `20261205040000_storage.sql` (бакеты `drawings`, `reports`, `cache`),
+   `20261205050000_profile_username.sql` (логин для входа).
 2. **Переменные** из таблицы выше.
 3. **Redeploy** (Deployments → ⋯ → Redeploy или новый push): переменные применяются только к новой сборке.
 4. В Supabase → Authentication → URL Configuration добавить адрес сайта на Vercel.

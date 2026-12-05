@@ -1,9 +1,9 @@
 "use client";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Info } from "lucide-react";
 import { Logo } from "./Shell";
-import { LangSwitch, useT } from "@/lib/i18n";
+import { LangSwitch, tr, useT } from "@/lib/i18n";
 import { supabaseConfigured } from "@/lib/supabase";
 
 export function AuthCard({ title, subtitle, children, footer }: { title: string; subtitle?: string; children: ReactNode; footer?: ReactNode }) {
@@ -42,4 +42,38 @@ export function Field({ label, ...props }: { label: string } & React.InputHTMLAt
       <input className="input mt-1" {...props} />
     </label>
   );
+}
+
+const USERNAME_RE = /^[a-z0-9._-]{3,30}$/;
+
+/** Проверка логина на лету: формат сразу, занятость — запросом к серверу через 400 мс после ввода. */
+export function useUsernameCheck(value: string, current = "") {
+  const [state, setState] = useState<{ checking: boolean; ok: boolean; error: string | null }>({ checking: false, ok: false, error: null });
+  useEffect(() => {
+    const u = value.trim().toLowerCase();
+    if (!u || u === current) { setState({ checking: false, ok: false, error: null }); return; }
+    if (!USERNAME_RE.test(u)) {
+      setState({ checking: false, ok: false, error: "Логин: 3–30 символов — латиница, цифры, точка, дефис, подчёркивание" });
+      return;
+    }
+    if (!supabaseConfigured) { setState({ checking: false, ok: true, error: null }); return; }
+    setState({ checking: true, ok: false, error: null });
+    let alive = true;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await fetch(`/api/auth/username-available?u=${encodeURIComponent(u)}`);
+        const j = await r.json();
+        if (alive) setState({ checking: false, ok: !!j.available, error: j.available ? null : j.error ?? "Этот логин занят" });
+      } catch { if (alive) setState({ checking: false, ok: false, error: null }); }
+    }, 400);
+    return () => { alive = false; clearTimeout(timer); };
+  }, [value, current]);
+  return state;
+}
+
+export function UsernameHint({ check }: { check: ReturnType<typeof useUsernameCheck> }) {
+  if (check.checking) return <p className="mt-1 text-xs text-muted">{tr("Проверяем…")}</p>;
+  if (check.error) return <p className="mt-1 text-xs text-crit">{tr(check.error)}</p>;
+  if (check.ok) return <p className="mt-1 text-xs text-ok">{tr("Логин свободен")}</p>;
+  return null;
 }
