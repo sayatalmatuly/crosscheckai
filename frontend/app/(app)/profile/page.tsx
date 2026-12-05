@@ -180,10 +180,6 @@ function Profile() {
                 ))}
                 {formErr && <p className="py-2 text-right text-xs text-crit">{formErr}</p>}
                 <EmailRow email={p.email} onSaved={reload} />
-                <div className="flex items-center gap-3 py-3 text-sm">
-                  <Globe size={17} className="text-muted" /><span className="flex-1 text-muted">{tr("Язык интерфейса")}</span>
-                  <span className="flex items-center gap-1">{tr("Русский")} <ChevronDown size={14} className="text-muted" /></span>
-                </div>
               </div>
             </Card>
             <Card title={tr(tr("Предпочтения интерфейса"))}>
