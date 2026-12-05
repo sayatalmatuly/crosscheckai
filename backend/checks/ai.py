@@ -1,4 +1,4 @@
-"""ИИ-анализ PDF через Claude API (Anthropic).
+"""ИИ-анализ PDF через OpenAI (Responses API, официальный SDK openai).
 
 Два шага, каждый — отдельный запрос (так оба укладываются во время функции Vercel):
   1. extract(pdf) — ИИ читает PDF (текст, таблицы и сами листы) и вытаскивает данные по строгой
@@ -8,7 +8,7 @@
   2. scene(extract) — ИИ сам строит 3D-модель: список объектов (колонны, балки, плиты, стены,
      фундаменты) с координатами и размерами в метрах. Сайт её только показывает (three.js).
 
-Без ключа ANTHROPIC_API_KEY или при ошибке API ничего не ломается: сайт показывает понятное
+Без ключа OPENAI_API_KEY или при ошибке API ничего не ломается: сайт показывает понятное
 сообщение и обычную (алгоритмическую) геометрию. Результат кэшируется по хэшу файла.
 """
 import base64
@@ -18,9 +18,9 @@ import os
 import time
 from pathlib import Path
 
-MODEL = os.environ.get("CROSSCHECK_AI_MODEL", "claude-opus-5-5")
+MODEL = os.environ.get("CROSSCHECK_AI_MODEL", "gpt-6.2-astra")  # флагман OpenAI (developers.openai.com/api/docs/models)
 MAX_PDF_PAGES = 60            # больше — отправляем первые 60 страниц (лимит запроса и стоимость)
-MAX_PDF_BYTES = 24 * 1024 * 1024  # лимит запроса API — 32 МБ, base64 увеличивает размер на треть
+MAX_PDF_BYTES = 24 * 1024 * 1024  # PDF уходит в запросе base64 (+⅓ к размеру) — держим запрос небольшим
 TIMEOUT = float(os.environ.get("CROSSCHECK_AI_TIMEOUT", "240"))
 
 
@@ -29,12 +29,12 @@ class AIError(Exception):
 
 
 def available():
-    """Можно ли звать ИИ: есть SDK и ключ (или токен) Anthropic."""
+    """Можно ли звать ИИ: есть SDK openai и ключ OPENAI_API_KEY."""
     try:
-        import anthropic  # noqa: F401
+        import openai  # noqa: F401
     except Exception:
         return False
-    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+    return bool(os.environ.get("OPENAI_API_KEY"))
 
 
 def file_hash(path):
@@ -129,8 +129,8 @@ Write title, description, assumptions and notes in Russian."""
 
 
 def _client():
-    import anthropic
-    return anthropic.Anthropic(timeout=TIMEOUT, max_retries=1)
+    import openai
+    return openai.OpenAI(timeout=TIMEOUT, max_retries=1)
 
 
 def _pdf_bytes(path):
@@ -157,60 +157,60 @@ def _pdf_bytes(path):
         return data, None, None
 
 
-def _call(system, content, schema, max_tokens, effort):
-    """Один запрос к Claude со строгой JSON-схемой ответа. Возвращает (dict, usage)."""
-    import anthropic
+def _call(system, content, schema, max_tokens, effort, name):
+    """Один запрос к OpenAI (Responses API) со строгой JSON-схемой ответа. Возвращает (dict, usage)."""
+    import openai
     try:
-        with _client().messages.stream(
-            model=MODEL, max_tokens=max_tokens, system=system,
-            thinking={"type": "adaptive"},
-            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
-            messages=[{"role": "user", "content": content}],
-        ) as stream:
-            msg = stream.get_final_message()
-    except anthropic.AuthenticationError:
-        raise AIError("Ключ ANTHROPIC_API_KEY не принят — проверьте его в переменных окружения")
-    except anthropic.PermissionDeniedError:
-        raise AIError("У ключа Anthropic нет доступа к модели " + MODEL)
-    except anthropic.NotFoundError:
+        resp = _client().responses.create(
+            model=MODEL, instructions=system, max_output_tokens=max_tokens,
+            reasoning={"effort": effort},
+            text={"format": {"type": "json_schema", "name": name, "schema": schema, "strict": True}},
+            input=[{"role": "user", "content": content}],
+        )
+    except openai.AuthenticationError:
+        raise AIError("Ключ OPENAI_API_KEY не принят — проверьте его в переменных окружения")
+    except openai.PermissionDeniedError:
+        raise AIError("У ключа OpenAI нет доступа к модели " + MODEL)
+    except openai.NotFoundError:
         raise AIError("Модель ИИ не найдена: " + MODEL)
-    except anthropic.RateLimitError:
+    except openai.RateLimitError:
         raise AIError("Слишком много запросов к ИИ — попробуйте через минуту")
-    except anthropic.BadRequestError as e:
+    except openai.BadRequestError as e:
         raise AIError(f"ИИ не принял запрос: {e.message}")
-    except anthropic.APITimeoutError:
+    except openai.APITimeoutError:
         raise AIError("ИИ не успел ответить — попробуйте ещё раз")
-    except anthropic.APIStatusError as e:
+    except openai.APIStatusError as e:
         raise AIError(f"Сервис ИИ ответил ошибкой {e.status_code} — попробуйте позже")
-    except anthropic.APIConnectionError:
+    except openai.APIConnectionError:
         raise AIError("Нет связи с сервисом ИИ")
-    if msg.stop_reason == "refusal":
+    if any(getattr(c, "type", "") == "refusal" for o in resp.output or [] for c in getattr(o, "content", None) or []):
         raise AIError("ИИ отказался обрабатывать этот документ")
-    if msg.stop_reason == "max_tokens":
-        raise AIError("Ответ ИИ не поместился — документ слишком большой для одного запроса")
-    text = next((b.text for b in msg.content if b.type == "text"), "")
+    if resp.status == "incomplete":
+        if getattr(resp.incomplete_details, "reason", "") == "max_output_tokens":
+            raise AIError("Ответ ИИ не поместился — документ слишком большой для одного запроса")
+        raise AIError("ИИ вернул неполный ответ — попробуйте ещё раз")
     try:
-        data = json.loads(text)
+        data = json.loads(resp.output_text or "")
     except ValueError:
         raise AIError("ИИ вернул неполный ответ — попробуйте ещё раз")
-    u = msg.usage
-    usage = dict(input_tokens=u.input_tokens, output_tokens=u.output_tokens, model=msg.model)
+    u = resp.usage
+    usage = dict(input_tokens=u.input_tokens if u else 0, output_tokens=u.output_tokens if u else 0, model=resp.model)
     return data, usage
 
 
 def extract(path):
     """Шаг 1: данные из PDF. Возвращает dict: data, usage, seconds, pages_sent, pages_total, hash, model."""
     if not available():
-        raise AIError("ИИ-анализ не настроен: задайте ANTHROPIC_API_KEY в переменных окружения сервера")
+        raise AIError("ИИ-анализ не настроен: задайте OPENAI_API_KEY в переменных окружения сервера")
     t0 = time.time()
     pdf, total, sent = _pdf_bytes(path)
     content = [
-        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
-                                        "data": base64.standard_b64encode(pdf).decode()}},
-        {"type": "text", "text": "Извлеки данные из этого документа по схеме."
+        {"type": "input_file", "filename": Path(path).name,
+         "file_data": "data:application/pdf;base64," + base64.standard_b64encode(pdf).decode()},
+        {"type": "input_text", "text": "Извлеки данные из этого документа по схеме."
             + (f" Документ сокращён до первых {sent} из {total} страниц." if total and sent and sent < total else "")},
     ]
-    data, usage = _call(EXTRACT_SYSTEM, content, EXTRACT_SCHEMA, 32000, "medium")
+    data, usage = _call(EXTRACT_SYSTEM, content, EXTRACT_SCHEMA, 32000, "medium", "drawing_extract")
     data["elements"] = _clean_elements(data.get("elements") or [])
     return dict(data=data, usage=usage, seconds=round(time.time() - t0, 1), pages_total=total, pages_sent=sent,
                 hash=file_hash(path), model=usage["model"], at=time.time(), edited=False)
@@ -219,14 +219,14 @@ def extract(path):
 def scene(data, issues=()):
     """Шаг 2: 3D-модель, которую строит ИИ по извлечённым данным (и списку расхождений)."""
     if not available():
-        raise AIError("ИИ-анализ не настроен: задайте ANTHROPIC_API_KEY в переменных окружения сервера")
+        raise AIError("ИИ-анализ не настроен: задайте OPENAI_API_KEY в переменных окружения сервера")
     t0 = time.time()
     payload = dict(grid=data.get("grid"), floors=data.get("floors"), floor_height_mm=data.get("floor_height_mm"),
                    levels=data.get("levels"), elements=data.get("elements"), document_type=data.get("document_type"),
                    discrepancies=[dict(element=i["element"], title=i["title"]) for i in issues][:80])
-    content = [{"type": "text", "text": "Данные здания (JSON):\n" + json.dumps(payload, ensure_ascii=False)
+    content = [{"type": "input_text", "text": "Данные здания (JSON):\n" + json.dumps(payload, ensure_ascii=False)
                 + "\n\nПострой 3D-модель несущих конструкций по схеме."}]
-    out, usage = _call(SCENE_SYSTEM, content, SCENE_SCHEMA, 48000, "low")
+    out, usage = _call(SCENE_SYSTEM, content, SCENE_SCHEMA, 48000, "low", "building_scene")
     out["objects"] = [o for o in out.get("objects", []) if _finite_box(o)][:600]
     return dict(scene=out, usage=usage, seconds=round(time.time() - t0, 1), model=usage["model"], at=time.time())
 

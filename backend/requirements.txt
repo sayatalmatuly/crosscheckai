@@ -10,4 +10,4 @@ dj-database-url>=2.1
 psycopg[binary]>=3.1
 reportlab>=4.0,<4.3  # 4.3+ требует Python 3.10
 pymupdf>=1.24,<1.27  # векторный PDF → план и проверка (≈50 МБ, укладывается в лимит функции Vercel)
-anthropic>=0.75  # ИИ-анализ PDF (Claude API); ключ ANTHROPIC_API_KEY, без него сайт работает без ИИ
+openai>=1.60  # ИИ-анализ PDF (OpenAI Responses API); ключ OPENAI_API_KEY, без него сайт работает без ИИ

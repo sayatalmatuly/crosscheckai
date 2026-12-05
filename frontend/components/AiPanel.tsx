@@ -69,7 +69,7 @@ export function AiPanel({ drawingId, version, onChanged, onShow3D }:
           </div>
         ) : (
           <span className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn">
-            {tr("ИИ не настроен: добавьте ANTHROPIC_API_KEY в переменные окружения сервера")}
+            {tr("ИИ не настроен: добавьте OPENAI_API_KEY в переменные окружения сервера")}
           </span>
         )}
       </div>
