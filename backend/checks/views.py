@@ -155,7 +155,8 @@ def dashboard(request):
     for d in checked:
         for i in latest[d.id].issues.filter(level="critical"):
             critical.append(dict(id=i.id, title=i.title, element=i.element, location=i.location,
-                                 sheet=i.sheet, drawing_id=d.id, drawing=d.name, project=d.project.name))
+                                 sheet=i.sheet, drawing_id=d.id, drawing=d.name, project=d.project.name,
+                                 illustrative=bool((i.details or {}).get("illustrative"))))
 
     deadlines = sorted((p for p in active if p["deadline"] and p["deadline"] >= today),
                        key=lambda p: p["deadline"])[:4]
@@ -251,6 +252,8 @@ def projects(request):
         p = Project.objects.create(organization=org, name=name, city=request.data.get("city", ""),
                                    sections=sections, deadline=deadline, phase="work")
         S.project_dir(p)
+        from .models import Activity
+        Activity.objects.create(organization=org, actor=S.current_profile(), action="Создан проект", target=p.name, project=p)
         return Response({"id": p.id}, status=status.HTTP_201_CREATED)
     latest = S.latest_checks(org)
     qs = org.projects.all()
@@ -261,17 +264,27 @@ def projects(request):
         qs = qs.filter(Q(name__icontains=q) | Q(city__icontains=q) | Q(drawings__name__icontains=q)).distinct()
     counts = {k: org.projects.filter(phase=k).count() for k, _ in Project.PHASES}
     counts["all"] = org.projects.count()
-    return Response(dict(projects=[S.project_summary(p, latest) for p in qs], counts=counts))
+    me = S.current_profile()
+    return Response(dict(projects=[dict(S.project_summary(p, latest), can_delete=S.can_delete_project(p, me)) for p in qs],
+                         counts=counts))
 
 
-@api_view(["GET"])
+@api_view(["GET", "DELETE"])
 def project_detail(request, pk):
     org = S.current_org()
     p = get_object_or_404(Project, pk=pk, organization=org)
+    me = S.current_profile()
+    if request.method == "DELETE":
+        if not S.can_delete_project(p, me):
+            return Response({"error": "Удалить проект может ГИП или автор проекта"}, status=status.HTTP_403_FORBIDDEN)
+        if (request.data.get("confirm") or "").strip() != p.name:
+            return Response({"error": "Для подтверждения введите название проекта"}, status=status.HTTP_400_BAD_REQUEST)
+        S.delete_project(p, me)
+        return Response(status=status.HTTP_204_NO_CONTENT)
     latest = S.latest_checks(org)
     drawings = [S.drawing_summary(d, latest.get(d.id)) for d in p.drawings.select_related("project")]
     calc = S.find_calc(S.local_project_dir(p)) if p.folder else None
-    return Response(dict(project=S.project_summary(p, latest), drawings=drawings,
+    return Response(dict(project=dict(S.project_summary(p, latest), can_delete=S.can_delete_project(p, me)), drawings=drawings,
                          calc=calc.name if calc else None, activity=activity_rows(org, 8, p)))
 
 
@@ -334,7 +347,8 @@ def drawing_detail(request, pk):
     check = check or (history[0] if history else None)
     return Response(dict(
         drawing=S.drawing_summary(d, check),
-        project=dict(id=d.project_id, name=d.project.name, stage=d.project.get_stage_display()),
+        project=dict(id=d.project_id, name=d.project.name, stage=d.project.get_stage_display(),
+                     illustrative=S.is_illustrative(d.project)),
         check=dict(id=check.id, created_at=check.created_at, version=check.version, result=check.result,
                    compliance=check.compliance if check.elements_total else None, elements_ok=check.elements_ok,
                    elements_total=check.elements_total, issues=check.issues_total,
@@ -749,6 +763,7 @@ def upload_complete(request):
             (folder / other).unlink(missing_ok=True)
         storage.remove_project_files(p.folder, others)
     (folder / name).write_bytes(data)
+    storage.align_mtime(p.folder, folder / name)
     checks = S.scan_project(p, folder, S.find_oda())
     return Response(dict(saved=[name], checks=[dict(id=c.id, drawing_id=c.drawing_id, issues=c.issues_total,
                                                     error=c.error or c.note) for c in checks]))

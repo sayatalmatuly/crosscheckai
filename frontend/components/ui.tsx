@@ -182,3 +182,13 @@ export function Kpi({ icon, value, label, tone = "accent", extra, href }:
   );
   return href ? <Link href={href} className="block h-full">{body}</Link> : body;
 }
+
+/** Метка иллюстративных данных: расхождения придуманы для демонстрации, это не проверка реального проекта. */
+export function DemoExample({ className = "" }: { className?: string }) {
+  return (
+    <span title={tr("Иллюстрация работы системы, не результат проверки реального проекта")}
+      className={`inline-flex shrink-0 cursor-help items-center whitespace-nowrap rounded-md border border-dashed border-warn/60 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-warn ${className}`}>
+      {tr("демо-пример")}
+    </span>
+  );
+}

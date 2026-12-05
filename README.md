@@ -249,6 +249,8 @@ cd backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py seed_demo        # демо-данные + реальная проверка projects/ЖК_Демо
+.venv/bin/python manage.py seed_showcase    # 3 придуманных проекта в Кызылорде (КЖ+АР+расчёт, v1.0→v1.2, настоящая сверка;
+                                            # в облаке файлы — в Supabase Storage; --reset / --remove)
 .venv/bin/python manage.py runserver        # API на :8000
 .venv/bin/python manage.py watch_projects   # слежение за projects/ (второй терминал)
 .venv/bin/python -m checks.checker чертёж.dxf calc.csv   # проверка одного файла в терминале

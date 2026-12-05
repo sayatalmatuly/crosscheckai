@@ -1,15 +1,16 @@
 "use client";
 import { tr, trServer } from "@/lib/i18n";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { CalendarClock, ChevronRight, FolderOpen, Info, Upload } from "lucide-react";
+import { CalendarClock, ChevronRight, FolderOpen, Info, Trash2, Upload } from "lucide-react";
 import { fmtDate, fmtPct, fmtTime, PHASE, send, STATUS, uploadProjectFiles, usePoll, type ActivityRow, type DrawingRow, type ProjectRow } from "@/lib/api";
 import dynamic from "next/dynamic";
 import { DrawingsTable } from "@/components/DrawingsTable";
 
 const SiteMap = dynamic(() => import("@/components/SiteMap"), { ssr: false });
-import { Avatar, Badge, Card, Chips, Loading, Offline, Ring, Thumb } from "@/components/ui";
+import { Avatar, Badge, Card, Chips, DemoExample, Loading, Offline, Ring, Thumb } from "@/components/ui";
+import { DeleteProjectDialog } from "@/components/DeleteProject";
 
 interface Detail { project: ProjectRow; drawings: DrawingRow[]; calc: string | null; activity: ActivityRow[] }
 
@@ -62,6 +63,8 @@ export default function ProjectPage() {
   const { id } = useParams<{ id: string }>();
   const { data, error, reload } = usePoll<Detail>(`/api/projects/${id}`, 3000);
   const [tab, setTab] = useState<"drawings" | "site">("drawings");
+  const [del, setDel] = useState(false);
+  const router = useRouter();
   if (!data) return <><Offline message={error} /><Loading /></>;
   const p = data.project;
   return (
@@ -77,6 +80,7 @@ export default function ProjectPage() {
             <h1 className="text-2xl font-bold">{p.name}</h1>
             <Badge tone={STATUS[p.status].tone}>{tr(STATUS[p.status].label)}</Badge>
             {p.is_demo && <Badge tone="muted">{tr("демо-данные")}</Badge>}
+            {p.illustrative && <DemoExample />}
           </div>
           <div className="mt-1 text-sm text-muted">{p.city || "—"} {tr("· Стадия")} {p.stage} · {tr(PHASE[p.phase])}</div>
           <div className="mt-2"><Chips items={p.sections} max={8} /></div>
@@ -88,7 +92,18 @@ export default function ProjectPage() {
           <div className="text-sm"><div className="font-semibold">{p.elements_ok} / {p.elements_total}</div><div className="text-xs text-muted">{tr("элементов без ошибок")}</div>
             <div className="mt-1 font-semibold text-crit">{p.critical} {tr("критичных")}</div></div>
         </div>
+        {p.can_delete && (
+          <button onClick={() => setDel(true)} title={tr("Удалить проект")} aria-label={tr("Удалить проект")}
+            className="rounded-lg border border-line p-2 text-muted transition hover:border-crit/50 hover:text-crit"><Trash2 size={16} /></button>
+        )}
       </section>
+      {p.illustrative && (
+        <p className="flex items-start gap-2 rounded-xl border border-dashed border-warn/40 bg-warn/5 px-4 py-2.5 text-xs text-muted">
+          <DemoExample className="mt-px" />
+          {tr("Чертежи настоящие, а расхождения, версии и история добавлены для демонстрации работы системы — это не результат проверки реального проекта.")}
+        </p>
+      )}
+      {del && <DeleteProjectDialog project={p} onClose={() => setDel(false)} onDeleted={() => router.push("/projects")} />}
       <div className="flex gap-1 border-b border-line text-sm">
         {([["drawings", tr("Чертежи")], ["site", tr("Участок на карте")]] as const).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)}

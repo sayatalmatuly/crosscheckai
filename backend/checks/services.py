@@ -20,7 +20,9 @@ from .models import Activity, Check, Drawing, Issue, Organization, Profile, Proj
 CALC_NAMES = ("calc.csv", "calc.xlsx", "calc.xls")
 CONVERTED = ".converted"  # куда кладём DXF, полученные из DWG (папку пользователя не засоряем)
 MAX_DXF_MB = 300
-SECTION_RE = re.compile(r"^(КЖ|КМ|ОВ|ВК|АР|ЭОМ|ЭМ|КР)(?=[_\-\s.])", re.I)
+# Марки разделов проекта (СН РК / ГОСТ 21.101): КЖ, КМ, АР, ГП, ОВ, ВК, НВК, ЭОМ, ЭСН, ТХ, ПС, СКС …
+STRUCTURAL = {"КЖ", "КЖИ", "КМ", "КМД", "КР"}  # разделы, которые сверяются с расчётом
+SECTION_RE = re.compile(r"^(КЖИ|КЖ|КМД|КМ|КР|АР|АС|ГП|ГСН|ОВиК|ОВ|ВК|НВК|ЭОМ|ЭСН|ЭМ|ЭН|ВН|ТХ|ТМ|ПС|ПТ|СКС|СОУЭ|СС|АОВ|ИГИ|ОПЗ|ПЗ)(?=[_\-\s.])", re.I)
 ODA_CANDIDATES = [
     os.environ.get("ODA_CONVERTER", ""),
     "/Applications/ODAFileConverter.app/Contents/MacOS/ODAFileConverter",
@@ -201,7 +203,12 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
             elif stats.get("calc_error"):
                 note = f"Расчёт не прочитан: {stats['calc_error']}"
             elif not stats.get("labels_found"):
-                note = "На чертеже не найдено подписей элементов вида «К-3 400x400 4Ø20» — сверять нечего"
+                note = ("На чертеже не найдено подписей элементов вида «К-3 400x400 4Ø20» — сверять нечего"
+                        if drawing.section in STRUCTURAL else
+                        f"Чертёж раздела {drawing.section} открыт для просмотра — сверка с расчётом выполняется для КЖ и КМ")
+                # например, архитектурный план рядом с КЖ: элементы расчёта не «отсутствуют» на нём
+                issues = []
+                stats = dict(stats, elements_total=0, elements_ok=0, issues_total=0, issues_critical=0)
         except Exception as e:  # файл мог быть сохранён наполовину — повторим при следующем изменении
             error = f"не удалось прочитать чертёж: {e}"
 
@@ -252,9 +259,12 @@ def _upsert_drawing(project, rel, shown, kind, source, mtime, calc_mtime):
         drawing = Drawing.objects.create(project=project, path=rel, name=shown, section=section, kind=kind,
                                          source=source, sheet=f"{section}-{n}", file_mtime=mtime, calc_mtime=calc_mtime)
         return drawing, "Загружен чертёж" if kind == "dxf" else "Загружен документ"
-    if drawing.file_mtime != mtime or (kind == "dxf" and drawing.calc_mtime != calc_mtime):
-        reason = "Обновлён чертёж" if drawing.file_mtime != mtime else "Обновлён расчёт"
-        if drawing.file_mtime != mtime:
+    # время сравниваем с допуском: Postgres через пулер может вернуть float с округлением до микросекунд
+    file_changed = abs((drawing.file_mtime or 0) - mtime) > 0.01
+    calc_changed = kind == "dxf" and abs((drawing.calc_mtime or 0) - calc_mtime) > 0.01
+    if file_changed or calc_changed:
+        reason = "Обновлён чертёж" if file_changed else "Обновлён расчёт"
+        if file_changed:
             drawing.version_minor += 1
         drawing.file_mtime, drawing.calc_mtime, drawing.name = mtime, calc_mtime, shown
         return drawing, reason
@@ -361,7 +371,40 @@ def project_summary(project, latest, today=None):
         status=status, compliance=compliance, elements_ok=ok, elements_total=total,
         issues=issues, critical=critical, drawings=len(drawings), checked=len(checks),
         updated_at=updated, is_demo=project.is_demo, folder=project.folder,
+        illustrative=is_illustrative(project),
     )
+
+
+def is_illustrative(project):
+    """В проекте есть иллюстративные (демо) расхождения — сайт показывает метку «демо-пример»."""
+    return Issue.objects.filter(check_run__drawing__project=project, details__illustrative=True).exists()
+
+
+def can_delete_project(project, profile):
+    """Удалять проект может ГИП, автор проекта или любой участник, если в бюро ещё нет ГИПа."""
+    if profile.role == "gip":
+        return True
+    if Activity.objects.filter(project=project, action="Создан проект", actor=profile).exists():
+        return True
+    return not project.organization.members.filter(role="gip", is_demo=False).exists()
+
+
+def delete_project(project, profile):
+    """Удаляет проект с чертежами, проверками и отчётами: записи в базе, файлы на диске и в Storage."""
+    from . import storage
+    name, org, folder = project.name, project.organization, project.folder
+    if storage.cloud():
+        if folder:
+            storage.remove("drawings", [f"{folder}/{x['name']}" for x in storage.list_prefix("drawings", folder)])
+        storage.remove("reports", [r.file.split("/", 1)[-1] for r in project.reports.all()])
+    for r in project.reports.all():
+        (settings.MEDIA_ROOT / r.file).unlink(missing_ok=True)
+    if folder:
+        d = (settings.PROJECTS_DIR / folder).resolve()
+        if d.parent == settings.PROJECTS_DIR.resolve() and d.is_dir():  # только папка проекта внутри projects/
+            shutil.rmtree(d, ignore_errors=True)
+    project.delete()
+    Activity.objects.create(organization=org, actor=profile, action="Удалён проект", target=name)
 
 
 def drawing_summary(d, check):

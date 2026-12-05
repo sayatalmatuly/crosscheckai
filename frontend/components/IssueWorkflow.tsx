@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { fmtTime, ISSUE_STATUS, send, usePoll, type IssueRow, type IssueStatus } from "@/lib/api";
 import { tr } from "@/lib/i18n";
 
-interface Event { id: number; kind: "status" | "assign"; value_from: string; value_to: string; created_at: string; actor: string }
+interface Event { id: number; kind: "status" | "assign" | "comment"; value_from: string; value_to: string; created_at: string; actor: string }
 
 /** Ответственный и статус расхождения + история изменений (переживает повторные проверки). */
 export function IssueWorkflow({ issue, onChanged }: { issue: IssueRow; onChanged: () => void }) {
@@ -52,7 +52,8 @@ export function IssueWorkflow({ issue, onChanged }: { issue: IssueRow; onChanged
                 <span className="shrink-0 text-muted">{fmtTime(e.created_at)}</span>
                 <span className="min-w-0">
                   {e.actor && <b>{e.actor}: </b>}
-                  {e.kind === "status" ? `${statusLabel(e.value_from)} → ${statusLabel(e.value_to)}`
+                  {e.kind === "comment" ? <span className="italic">«{tr(e.value_to)}»</span>
+                    : e.kind === "status" ? `${statusLabel(e.value_from)} → ${statusLabel(e.value_to)}`
                     : e.value_to ? tr("назначен {name}", { name: e.value_to }) : tr("ответственный снят")}
                 </span>
               </li>

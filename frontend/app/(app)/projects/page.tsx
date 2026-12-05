@@ -8,7 +8,7 @@ import { Loading, Offline } from "@/components/ui";
 
 function Projects() {
   const q = useSearchParams().get("q") ?? "";
-  const { data, error } = usePoll<{ projects: ProjectRow[] }>(`/api/projects${q ? `?q=${encodeURIComponent(q)}` : ""}`, 4000);
+  const { data, error, reload } = usePoll<{ projects: ProjectRow[] }>(`/api/projects${q ? `?q=${encodeURIComponent(q)}` : ""}`, 4000);
   return (
     <div className="space-y-5">
       <Offline message={error} />
@@ -19,7 +19,7 @@ function Projects() {
         </div>
         <CreateProjectButton />
       </div>
-      <section className="card">{data ? <ProjectsTable projects={data.projects} /> : <Loading />}</section>
+      <section className="card">{data ? <ProjectsTable projects={data.projects} onChanged={reload} /> : <Loading />}</section>
     </div>
   );
 }

@@ -3,9 +3,10 @@ import { tr } from "@/lib/i18n";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Trash2, X } from "lucide-react";
 import { fmtDate, fmtPct, send, STATUS, type ProjectRow } from "@/lib/api";
-import { Badge, Chips, Empty, Progress, Thumb } from "./ui";
+import { Badge, Chips, DemoExample, Empty, Progress, Thumb } from "./ui";
+import { DeleteProjectDialog } from "./DeleteProject";
 
 const TABS = [
   { key: "all", label: tr("Все") },
@@ -14,8 +15,10 @@ const TABS = [
   { key: "done", label: tr("Завершены") },
 ] as const;
 
-export function ProjectsTable({ projects, limit, footer }: { projects: ProjectRow[]; limit?: number; footer?: React.ReactNode }) {
+export function ProjectsTable({ projects, limit, footer, onChanged }:
+  { projects: ProjectRow[]; limit?: number; footer?: React.ReactNode; onChanged?: () => void }) {
   const router = useRouter();
+  const [del, setDel] = useState<ProjectRow | null>(null);
   const [tab, setTab] = useState<(typeof TABS)[number]["key"]>("all");
   const count = (k: string) => (k === "all" ? projects.length : projects.filter((p) => p.phase === k).length);
   const rows = projects.filter((p) => tab === "all" || p.phase === tab).slice(0, limit);
@@ -42,10 +45,11 @@ export function ProjectsTable({ projects, limit, footer }: { projects: ProjectRo
             <col className="w-[86px] 2xl:w-[110px]" />
             <col className="w-[66px] 2xl:w-[90px]" />
             <col className="w-[128px] 2xl:w-[150px]" />
+            <col className="w-[44px]" />
           </colgroup>
           <thead>
             <tr><th className="th pl-5">{tr("Проект")}</th><th className="th">{tr("Разделы")}</th><th className="th">{tr("Соответствие")}</th>
-              <th className="th">{tr("Проверка")}</th><th className="th">{tr("Срок")}</th><th className="th pr-5">{tr("Статус")}</th></tr>
+              <th className="th">{tr("Проверка")}</th><th className="th">{tr("Срок")}</th><th className="th">{tr("Статус")}</th><th className="th pr-3" aria-label={tr("Действия")} /></tr>
           </thead>
           <tbody>
             {rows.map((p) => (
@@ -54,7 +58,10 @@ export function ProjectsTable({ projects, limit, footer }: { projects: ProjectRo
                   <div className="flex min-w-0 items-center gap-3">
                     <Thumb seed={p.id} className="hidden h-9 w-14 shrink-0 2xl:block" />
                     <div className="min-w-0">
-                      <div className="truncate font-semibold" title={p.name}>{p.name}</div>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate font-semibold" title={p.name}>{p.name}</span>
+                        {p.illustrative && <DemoExample />}
+                      </div>
                       <div className="truncate text-xs text-muted">{p.city || "—"}</div>
                     </div>
                   </div>
@@ -66,13 +73,21 @@ export function ProjectsTable({ projects, limit, footer }: { projects: ProjectRo
                 </td>
                 <td className="td whitespace-nowrap align-middle tabular-nums text-muted">{p.elements_total ? `${p.elements_ok} / ${p.elements_total}` : "—"}</td>
                 <td className={`td ${p.days_left !== null && p.days_left <= 14 && p.phase !== "done" ? "text-warn" : "text-muted"} whitespace-nowrap align-middle`}>{fmtDate(p.deadline)}</td>
-                <td className="td pr-5 align-middle"><Badge tone={STATUS[p.status].tone}>{tr(STATUS[p.status].label)}</Badge></td>
+                <td className="td align-middle"><Badge tone={STATUS[p.status].tone}>{tr(STATUS[p.status].label)}</Badge></td>
+                <td className="td pr-3 text-right align-middle">
+                  {p.can_delete && (
+                    <button onClick={(e) => { e.stopPropagation(); setDel(p); }} title={tr("Удалить проект")} aria-label={tr("Удалить проект")}
+                      className="rounded-md p-1.5 text-muted opacity-60 transition hover:bg-crit/10 hover:text-crit hover:opacity-100"><Trash2 size={15} /></button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
         {!rows.length && <Empty>{tr("Нет проектов в этой категории")}</Empty>}
       </div>
+      {del && <DeleteProjectDialog project={del} onClose={() => setDel(null)}
+        onDeleted={() => { setDel(null); if (onChanged) onChanged(); else router.refresh(); }} />}
       {footer && <div className="flex items-center justify-between border-t border-line px-5 py-3">{footer}</div>}
     </div>
   );

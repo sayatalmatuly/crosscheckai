@@ -157,8 +157,20 @@ def list_prefix(bucket, prefix):
     st, raw = _req("POST", f"{_base()}/object/list/{bucket}", {"prefix": storage_key(prefix.rstrip("/")) + "/", "limit": 1000,
                                                               "sortBy": {"column": "name", "order": "asc"}})
     items = _ok(st, raw, f"список {bucket}/{prefix}")
-    return [dict(name=decode_segment(i["name"]), size=(i.get("metadata") or {}).get("size"), updated=i.get("updated_at"))
+    return [dict(name=decode_segment(i["name"]), size=(i.get("metadata") or {}).get("size"), updated=i.get("updated_at"),
+                 mtime=_ts((i.get("metadata") or {}).get("lastModified") or i.get("updated_at")))
             for i in items if i.get("id")]  # без папок
+
+
+def _ts(iso):
+    """ISO-время Storage → unix-время (для mtime локальной копии) или None."""
+    if not iso:
+        return None
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def signed_download_url(bucket, path, expires=300, filename=None):
@@ -193,17 +205,32 @@ def sync_folder(folder_name, local_dir: Path, force=False):
     local_dir.mkdir(parents=True, exist_ok=True)
     for item in list_prefix("drawings", folder_name):
         dst = local_dir / item["name"]
-        if dst.exists() and item["size"] is not None and dst.stat().st_size == item["size"]:
-            continue
-        data = download("drawings", f"{folder_name}/{item['name']}")
-        if data is not None:
+        same = dst.exists() and item["size"] is not None and dst.stat().st_size == item["size"]
+        if not same:
+            data = download("drawings", f"{folder_name}/{item['name']}")
+            if data is None:
+                continue
             dst.write_bytes(data)
+        # время файла = время объекта в Storage: у всех экземпляров функции оно одинаковое,
+        # и проверка не перезапускается только потому, что /tmp новый
+        if item.get("mtime") and abs(dst.stat().st_mtime - item["mtime"]) > 0.01:
+            os.utime(dst, (item["mtime"], item["mtime"]))
+
+
+def align_mtime(folder_name, local_path: Path):
+    """После загрузки в Storage: mtime локальной копии = время объекта в Storage."""
+    if not cloud():
+        return
+    item = next((i for i in list_prefix("drawings", folder_name) if i["name"] == local_path.name), None)
+    if item and item.get("mtime"):
+        os.utime(local_path, (item["mtime"], item["mtime"]))
 
 
 def save_project_file(folder_name, local_path: Path):
     """Копия файла проекта в облако (после загрузки через сайт)."""
     if cloud():
         upload("drawings", f"{folder_name}/{local_path.name}", local_path.read_bytes())
+        align_mtime(folder_name, local_path)
 
 
 def remove_project_files(folder_name, names):

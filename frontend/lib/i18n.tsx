@@ -33,6 +33,8 @@ export function trServer(s: string | null | undefined) {
   if (fix) return tr(`${fix[1]} {x}`, { x: fix[2] });
   const bad = s.match(/^Расчёт не прочитан: (.+)$/);
   if (bad) return tr("Расчёт не прочитан: {e}", { e: bad[1] });
+  const view = s.match(/^Чертёж раздела (.+) открыт для просмотра — сверка с расчётом выполняется для КЖ и КМ$/);
+  if (view) return tr("Чертёж раздела {s} открыт для просмотра — сверка с расчётом выполняется для КЖ и КМ", { s: view[1] });
   const big = s.match(/^Файл больше (\d+) МБ — это лимит хранилища Supabase на один файл$/);
   if (big) return tr("Файл больше {n} МБ — это лимит хранилища Supabase на один файл", { n: big[1] });
   const st = s.match(/^Хранилище недоступно: (.+)$/);

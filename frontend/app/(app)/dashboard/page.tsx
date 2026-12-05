@@ -6,7 +6,7 @@ import { fmtClock, fmtDate, fmtNum, usePoll, type ActivityRow, type DrawingRow, 
 import { AreaChart } from "@/components/charts";
 import { BuildingArt } from "@/components/BuildingArt";
 import { ProjectsFooter, ProjectsTable } from "@/components/ProjectsTable";
-import { Avatar, Card, Donut, Empty, Kpi, Loading, MoreLink, Offline, Progress } from "@/components/ui";
+import { Avatar, Card, Donut, Empty, Kpi, Loading, MoreLink, Offline, Progress, DemoExample } from "@/components/ui";
 import { RoleSwitch } from "@/components/RoleSwitch";
 
 interface Dashboard {
@@ -14,7 +14,7 @@ interface Dashboard {
   kpi: { active_projects: number; checks_done_pct: number; critical_issues: number; deadline_risk: number };
   progress: { ok: number; with_issues: number; needs_check: number; total: number };
   projects: ProjectRow[];
-  critical: { id: number; title: string; element: string; location: string; sheet: string; drawing_id: number; drawing: string; project: string }[];
+  critical: { id: number; title: string; element: string; location: string; sheet: string; drawing_id: number; drawing: string; project: string; illustrative?: boolean }[];
   critical_total: number;
   recent_drawings: DrawingRow[];
   activity: ActivityRow[];
@@ -84,7 +84,8 @@ export default function GipDashboard() {
                 <Link key={c.id} href={`/drawings/${c.drawing_id}`} className="flex items-start gap-3 rounded-lg px-1 py-2 text-sm hover:bg-panel2">
                   <span className="mt-0.5 h-8 w-0.5 shrink-0 rounded bg-crit" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate"><span className="font-bold">{c.element}</span> <span className="font-medium">· {trServer(c.title)}</span></span>
+                    <span className="flex min-w-0 items-center gap-1.5"><span className="truncate"><span className="font-bold">{c.element}</span> <span className="font-medium">· {trServer(c.title)}</span></span>
+                      {c.illustrative && <DemoExample />}</span>
                     <span className="block truncate text-xs text-muted">{c.project} · {c.sheet}{c.location && `, ${c.location.replace("Ось ", tr("оси") + " ")}`}</span>
                   </span>
                 </Link>

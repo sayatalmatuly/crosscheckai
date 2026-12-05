@@ -33,7 +33,7 @@ export interface ProjectRow {
   phase: "work" | "review" | "done"; deadline: string | null; days_left: number | null;
   status: ProjectStatus; compliance: number | null; elements_ok: number; elements_total: number;
   issues: number; critical: number; drawings: number; checked: number; updated_at: string | null;
-  is_demo: boolean; folder: string;
+  is_demo: boolean; folder: string; illustrative?: boolean; can_delete?: boolean;
 }
 export interface DrawingRow {
   id: number; name: string; section: string; sheet: string; version: string; updated_at: string; kind: "dxf" | "pdf";
@@ -44,7 +44,7 @@ export interface IssueRow {
   id: number; number: number; element: string; kind: string; level: Level; title: string;
   message: string; fix: string; location: string; sheet: string; drawing_value: string;
   calc_value: string; x: number | null; y: number | null; status?: IssueStatus; assignee?: Person | null;
-  details: { drawing?: Record<string, number>; calc?: Record<string, number> };
+  details: { drawing?: Record<string, number>; calc?: Record<string, number>; illustrative?: boolean };
 }
 export interface ActivityRow {
   id: number; actor: string; initials: string; action: string; target: string;

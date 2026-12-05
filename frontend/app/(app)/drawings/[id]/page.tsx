@@ -11,11 +11,11 @@ import dynamic from "next/dynamic";
 
 const PdfPages = dynamic(() => import("@/components/PdfPages"), { ssr: false });
 const Viewer3D = dynamic(() => import("@/components/Viewer3D").then((m) => m.Viewer3D), { ssr: false });
-import { Badge, Empty, Loading, Offline, Ring, Thumb } from "@/components/ui";
+import { Badge, Empty, Loading, Offline, Ring, Thumb, DemoExample } from "@/components/ui";
 
 interface DrawingDetail {
   drawing: { id: number; name: string; section: string; sheet: string; version: string; updated_at: string };
-  project: { id: number; name: string; stage: string };
+  project: { id: number; name: string; stage: string; illustrative?: boolean };
   check: { id: number; created_at: string; version: string; result: Result; compliance: number | null; elements_ok: number;
     elements_total: number; issues: number; critical: number; error: string; note?: string } | null;
   issues: IssueRow[];
@@ -165,7 +165,10 @@ export default function DrawingPage() {
         <section className="card flex flex-wrap items-center gap-4 p-4">
           <Thumb seed={project.id} className="h-16 w-20" />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-bold" title={project.name}>{project.name}</h1>
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="truncate text-xl font-bold" title={project.name}>{project.name}</h1>
+              {project.illustrative && <DemoExample />}
+            </div>
             <div className="mt-1 text-sm text-muted">{tr("Раздел:")} {drawing.section} · {drawing.sheet} · {tr(project.stage)}</div>
           </div>
           <label className="card flex items-center gap-2 px-3 py-2">
@@ -250,7 +253,8 @@ export default function DrawingPage() {
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ring-4 ${i.level === "critical" ? "bg-crit ring-crit/20" : "bg-accent ring-accent/20"}`} />
                 <span className="w-4 shrink-0 text-sm font-semibold">{i.number}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] font-semibold leading-tight">{trServer(i.title)}</span>
+                  <span className="flex items-start gap-1.5"><span className="block text-[13px] font-semibold leading-tight">{trServer(i.title)}</span>
+                    {i.details?.illustrative && <DemoExample className="mt-px" />}</span>
                   <span className="mt-0.5 block text-[11px] text-muted">{i.element} · {trServer(i.location) || tr("нет на чертеже")} · {i.sheet}</span>
                   {i.status && i.status !== "open" && <span className="mt-0.5 block text-[11px] font-semibold text-accent2">{tr(ISSUE_STATUS[i.status].label)}{i.assignee && ` · ${i.assignee.name}`}</span>}
                   {i.status === "open" && i.assignee && <span className="mt-0.5 block text-[11px] text-muted">→ {i.assignee.name}</span>}
@@ -269,7 +273,8 @@ export default function DrawingPage() {
                 <h2 className="text-lg font-bold">{tr("Расхождение №")}{sel.number}</h2>
                 <Link href={`/projects/${project.id}`} className="text-muted hover:text-fg" title={tr("К проекту")}><ExternalLink size={16} /></Link>
               </div>
-              <div className="mt-2"><Badge tone={LEVEL[sel.level].tone}>{tr(LEVEL[sel.level].label)}</Badge></div>
+              <div className="mt-2 flex items-center gap-2"><Badge tone={LEVEL[sel.level].tone}>{tr(LEVEL[sel.level].label)}</Badge>
+                {sel.details?.illustrative && <DemoExample />}</div>
               <dl className="mt-4 space-y-2.5 text-sm">
                 {[[tr("Тип"), trServer(sel.title)], [tr("Элемент"), sel.element], [tr("Местоположение"), trServer(sel.location) || tr("нет на чертеже")],
                   [tr("Раздел"), drawing.section], [tr("Ссылка"), sel.sheet]].map(([k, v]) => (
@@ -281,7 +286,7 @@ export default function DrawingPage() {
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-lg border border-line p-2"><div className="text-muted">{tr("На чертеже")}</div>
                     <div className="mt-2 flex items-center gap-2 text-sm"><Hatch id="h1" />{sel.drawing_value}</div></div>
-                  <div className="rounded-lg border border-line p-2"><div className="text-muted">{tr("В расчёте")}</div>
+                  <div className="rounded-lg border border-line p-2"><div className="text-muted">{sel.details?.illustrative ? tr("Требуется") : tr("В расчёте")}</div>
                     <div className="mt-2 flex items-center gap-2 text-sm"><Hatch id="h2" />{sel.calc_value}</div></div>
                 </div>
               </div>
@@ -299,7 +304,7 @@ export default function DrawingPage() {
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-sm text-muted">
               {check?.error || check?.note ? <AlertTriangle size={36} className="text-warn" /> : <CircleCheck size={36} className="text-ok" />}
               <span className="max-w-[240px]">{check?.error || trServer(check?.note) || (check ? tr("Все элементы чертежа совпадают с расчётом") : tr("Ожидает первой проверки"))}</span>
-              {check?.note && <span className="max-w-[240px] text-xs">{tr("Положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».")}</span>}
+              {check?.note && !check.note.startsWith("Чертёж раздела") && <span className="max-w-[240px] text-xs">{tr("Положите в папку проекта calc.csv / calc.xlsx и подпишите элементы на чертеже как «К-3 400x400 4Ø20».")}</span>}
             </div>
           )}
         </section>
