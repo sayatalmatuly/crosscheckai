@@ -123,7 +123,7 @@ class Check(models.Model):
     @property
     def result(self):
         if self.error:
-            return "error"
+            return "convert" if self.error.startswith("Конвертация DWG") else "error"
         if self.note:
             return "nocheck"
         if self.issues_critical:

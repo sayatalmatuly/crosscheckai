@@ -26,7 +26,7 @@ export function withToken(url: string) {
 
 export type Level = "critical" | "important" | "medium";
 export type ProjectStatus = "ok" | "risk" | "issues" | "pending";
-export type Result = "ok" | "warning" | "critical" | "error" | "pending" | "nocheck" | "document";
+export type Result = "ok" | "warning" | "critical" | "error" | "convert" | "pending" | "nocheck" | "document";
 
 export interface ProjectRow {
   id: number; name: string; city: string; sections: string[]; stage: string;
@@ -89,7 +89,7 @@ export function usePoll<T>(url: string | null, ms = 3000) {
         const j = (await r.json()) as T;
         if (alive && urlRef.current === url) { setData(j); setError(null); }
       } catch {
-        if (alive) setError(tr("Нет связи с сервером проверки (Django, порт 8000)"));
+        if (alive) setError(offlineMessage());
       } finally {
         if (alive) timer = setTimeout(load, ms);
       }
@@ -100,6 +100,58 @@ export function usePoll<T>(url: string | null, ms = 3000) {
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   return { data, error, reload };
+}
+
+/** Текст ошибки связи: локально — подсказка про Django на порту 8000, в облаке — про /api/health. */
+export function offlineMessage() {
+  const local = typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  return local
+    ? tr("Нет связи с сервером проверки (Django, порт 8000)")
+    : tr("Нет связи с сервером проверки. Проверьте /api/health и переменные окружения в Vercel");
+}
+
+export type UploadResult = { saved: string[]; checks: { issues: number; error: string }[] };
+
+/** PUT файла по подписанной ссылке Storage с прогрессом (XHR — у fetch нет прогресса отправки). */
+function putWithProgress(url: string, file: File, onProgress?: (pct: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("PUT", url);
+    x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    x.setRequestHeader("x-upsert", "true");
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100)); };
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve() : reject(new Error(`${tr("Хранилище отклонило файл")}: ${x.status}`)));
+    x.onerror = () => reject(new Error(tr("Не удалось загрузить файл в хранилище")));
+    x.send(file);
+  });
+}
+
+/**
+ * Загрузка файлов проекта. В облаке файл идёт напрямую в Supabase Storage (минуя лимит 4,5 МБ
+ * функций Vercel), затем Django проверяет его; локально — обычная multipart-форма.
+ */
+export async function uploadProjectFiles(projectId: number | string, files: { drawing?: File; calc?: File },
+                                         onProgress?: (pct: number, name: string) => void): Promise<UploadResult> {
+  const list = (["drawing", "calc"] as const).flatMap((k) => (files[k] ? [[k, files[k]!] as const] : []));
+  const first = list[0];
+  if (!first) return { saved: [], checks: [] };
+  const sign = await send<{ mode: string; upload_url?: string; name?: string }>("/api/uploads/sign", "POST",
+    { project_id: projectId, kind: first[0], filename: first[1].name, size: first[1].size });
+  if (sign.mode !== "supabase") {
+    const fd = new FormData();
+    for (const [k, f] of list) fd.append(k, f);
+    return send<UploadResult>(`/api/projects/${projectId}/upload`, "POST", fd);
+  }
+  const out: UploadResult = { saved: [], checks: [] };
+  for (const [i, [kind, f]] of list.entries()) {
+    const s = i === 0 ? sign : await send<{ upload_url: string; name: string }>("/api/uploads/sign", "POST",
+      { project_id: projectId, kind, filename: f.name, size: f.size });
+    await putWithProgress(s.upload_url!, f, (pct) => onProgress?.(pct, f.name));
+    const r = await send<UploadResult>("/api/uploads/complete", "POST", { project_id: projectId, name: s.name });
+    out.saved.push(...r.saved);
+    out.checks.push(...r.checks);
+  }
+  return out;
 }
 
 export async function send<T = unknown>(url: string, method: string, body?: unknown): Promise<T> {
@@ -168,6 +220,7 @@ export const RESULT: Record<Result, { label: string; tone: Tone }> = {
   warning: { label: "Замечания", tone: "warn" },
   critical: { label: "Расхождение", tone: "crit" },
   error: { label: "Ошибка чтения", tone: "warn" },
+  convert: { label: "Нужна конвертация", tone: "warn" },
   pending: { label: "Ожидает проверки", tone: "muted" },
   nocheck: { label: "Без сверки", tone: "muted" },
   document: { label: "Документ PDF", tone: "accent" },

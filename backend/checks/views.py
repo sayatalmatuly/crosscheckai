@@ -239,7 +239,7 @@ def project_detail(request, pk):
     p = get_object_or_404(Project, pk=pk, organization=org)
     latest = S.latest_checks(org)
     drawings = [S.drawing_summary(d, latest.get(d.id)) for d in p.drawings.select_related("project")]
-    calc = S.find_calc(S.settings.PROJECTS_DIR / p.folder) if p.folder else None
+    calc = S.find_calc(S.local_project_dir(p)) if p.folder else None
     return Response(dict(project=S.project_summary(p, latest), drawings=drawings,
                          calc=calc.name if calc else None, activity=activity_rows(org, 8, p)))
 
@@ -249,6 +249,7 @@ def project_upload(request, pk):
     """multipart: drawing (.dxf/.dwg) и/или calc (.csv/.xlsx) — сохраняем в папку проекта и сразу проверяем."""
     org = S.current_org()
     p = get_object_or_404(Project, pk=pk, organization=org)
+    from . import storage
     folder = S.project_dir(p)
     saved = []
     for field, allowed in (("calc", {".csv", ".xlsx", ".xls"}), ("drawing", {".dxf", ".dwg", ".pdf"})):
@@ -263,9 +264,11 @@ def project_upload(request, pk):
         if field == "calc":
             for other in S.CALC_NAMES:  # один расчёт на проект
                 (folder / other).unlink(missing_ok=True)
+            storage.remove_project_files(p.folder, [n for n in S.CALC_NAMES if n != name])
         with open(folder / name, "wb") as out:
             for chunk in f.chunks():
                 out.write(chunk)
+        storage.save_project_file(p.folder, folder / name)
         saved.append(name)
     if not saved:
         return Response({"error": "прикрепите чертёж или расчёт"}, status=status.HTTP_400_BAD_REQUEST)
@@ -336,8 +339,13 @@ def drawing_file(request, pk):
     if not authenticate_request(request):
         from django.http import JsonResponse
         return JsonResponse({"error": "нужен вход"}, status=401)
+    from django.http import HttpResponseRedirect, JsonResponse
+    from . import storage
     org = S.current_org()
     d = get_object_or_404(Drawing, pk=pk, project__organization=org)
+    if storage.cloud():
+        url = storage.signed_download_url("drawings", d.path, filename=None if d.kind == "pdf" else Path(d.path).name)
+        return JsonResponse({"url": url}) if request.GET.get("signed") else HttpResponseRedirect(url)
     path = (S.settings.PROJECTS_DIR / d.path).resolve()
     if not d.path or S.settings.PROJECTS_DIR not in path.parents or not path.exists():
         raise Http404("файл не найден")
@@ -567,7 +575,7 @@ def calc_detail(request, pk):
     from . import checker
     org = S.current_org()
     p = get_object_or_404(Project, pk=pk, organization=org)
-    calc = S.find_calc(S.settings.PROJECTS_DIR / p.folder) if p.folder else None
+    calc = S.find_calc(S.local_project_dir(p)) if p.folder else None
     if request.method == "PUT":  # сопоставление столбцов
         mapping = {k: v for k, v in (request.data.get("mapping") or {}).items() if k in checker.FIELDS and v}
         p.calc_mapping = mapping
@@ -634,15 +642,69 @@ def report_preview(request):
 
 
 def report_file(request, pk):
-    from django.http import FileResponse, Http404, JsonResponse
+    from django.http import FileResponse, Http404, JsonResponse  # noqa: F811
     from .auth import authenticate_request
     from .models import Report
     if not authenticate_request(request):
         return JsonResponse({"error": "нужен вход"}, status=401)
+    from django.http import HttpResponseRedirect
+    from . import storage
     r = get_object_or_404(Report, pk=pk, organization=S.current_org())
+    if storage.cloud():
+        url = storage.signed_download_url("reports", r.file.split("/", 1)[-1], filename=Path(r.file).name)
+        return JsonResponse({"url": url}) if request.GET.get("signed") else HttpResponseRedirect(url)
     path = (S.settings.MEDIA_ROOT / r.file).resolve()
     if S.settings.MEDIA_ROOT.resolve() not in path.parents or not path.exists():
         raise Http404("файл отчёта не найден")
     ctype = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8",
              "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[r.fmt]
     return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name, content_type=ctype)
+
+
+# ---------------------------------------------------------------- прямая загрузка в Supabase Storage
+
+UPLOAD_EXT = {"drawing": {".dxf", ".dwg", ".pdf"}, "calc": {".csv", ".xlsx", ".xls"}}
+
+
+@api_view(["POST"])
+def upload_sign(request):
+    """Шаг 1: ссылка, по которой браузер сам загрузит файл в Storage (без лимита 4,5 МБ функций Vercel)."""
+    from . import storage
+    org = S.current_org()
+    p = get_object_or_404(Project, pk=request.data.get("project_id"), organization=org)
+    if not storage.cloud():
+        return Response({"mode": "local"})
+    kind, name = request.data.get("kind"), Path(str(request.data.get("filename") or "")).name
+    ext = Path(name).suffix.lower()
+    if kind not in UPLOAD_EXT or ext not in UPLOAD_EXT[kind]:
+        return Response({"error": f"{name}: ожидается {', '.join(sorted(UPLOAD_EXT.get(kind, [])))}"}, status=status.HTTP_400_BAD_REQUEST)
+    if int(request.data.get("size") or 0) > storage.BUCKETS["drawings"]:
+        return Response({"error": "файл больше 300 МБ"}, status=status.HTTP_400_BAD_REQUEST)
+    S.project_dir(p)  # папка проекта (и имя папки) должны существовать
+    target = f"calc{ext}" if kind == "calc" else name
+    path = f"{p.folder}/{target}"
+    return Response({"mode": "supabase", "upload_url": storage.signed_upload_url("drawings", path), "path": path, "name": target})
+
+
+@api_view(["POST"])
+def upload_complete(request):
+    """Шаг 2: файл уже в Storage — забираем во временную папку и проверяем."""
+    from . import storage
+    org = S.current_org()
+    p = get_object_or_404(Project, pk=request.data.get("project_id"), organization=org)
+    name = Path(str(request.data.get("name") or "")).name
+    if not name:
+        return Response({"error": "не указан файл"}, status=status.HTTP_400_BAD_REQUEST)
+    folder = S.project_dir(p)
+    data = storage.download("drawings", f"{p.folder}/{name}")
+    if data is None:
+        return Response({"error": "файл не найден в хранилище — загрузка не завершилась"}, status=status.HTTP_400_BAD_REQUEST)
+    if name.startswith("calc."):
+        others = [n for n in S.CALC_NAMES if n != name]
+        for other in others:
+            (folder / other).unlink(missing_ok=True)
+        storage.remove_project_files(p.folder, others)
+    (folder / name).write_bytes(data)
+    checks = S.scan_project(p, folder, S.find_oda())
+    return Response(dict(saved=[name], checks=[dict(id=c.id, drawing_id=c.drawing_id, issues=c.issues_total,
+                                                    error=c.error or c.note) for c in checks]))

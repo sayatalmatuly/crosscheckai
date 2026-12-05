@@ -114,20 +114,34 @@ backend/.venv/bin/python backend/manage.py migrate
 |---|---|
 | `DATABASE_URL` | Supabase → Connect → Session pooler (обязательно: SQLite на Vercel не сохраняется) |
 | `DJANGO_SECRET_KEY` | длинная случайная строка (обязательно: на Vercel `DEBUG` выключен) |
-| `SUPABASE_URL`, `SUPABASE_SECRET_KEY` | как в `backend/.env` |
+| `SUPABASE_URL` | адрес проекта Supabase (обязательно) |
+| `SUPABASE_SECRET_KEY` | секретный ключ `sb_secret_…` (обязательно в облаке: им Django работает с Storage и приглашает в команду; **никогда** не в `NEXT_PUBLIC_…`) |
+| `STORAGE` | `supabase` (обязательно в облаке; без него и без секретного ключа файлы пропадают вместе с `/tmp`) |
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | как в `frontend/.env.local` (нужны при сборке) |
 | `DJANGO_ALLOWED_HOSTS`, `DJANGO_CSRF_TRUSTED_ORIGINS` | только для своего домена (`*.vercel.app` разрешён) |
 
-Порядок: создать таблицы в Supabase (раздел «Миграция базы в Supabase»), задать переменные, затем
-`vercel login` → `vercel link` → `vercel deploy`. В Supabase → Authentication → URL Configuration добавить адрес сайта на Vercel.
+Порядок:
+1. **SQL-миграции в Supabase** (SQL Editor, по очереди): `20261205030000_init_crosscheck.sql`,
+   `20261205030100_supabase_auth_rls.sql`, `20261205040000_storage.sql` (бакеты `drawings`, `reports`, `cache`).
+2. **Переменные** из таблицы выше.
+3. **Redeploy** (Deployments → ⋯ → Redeploy или новый push): переменные применяются только к новой сборке.
+4. В Supabase → Authentication → URL Configuration добавить адрес сайта на Vercel.
+5. Проверка: `https://<сайт>/api/health` должен вернуть JSON. Если сайт пишет «Нет связи с сервером проверки» —
+   откройте этот адрес и Vercel → Logs: обычно не задана переменная.
 
-Что на Vercel (serverless) работает иначе, чем на компьютере бюро:
-- **Файлы** пишутся только во временную папку `/tmp`, она очищается: загруженные чертежи, отчёты и кэш карты
-  не сохраняются между запросами. Для постоянного хранения нужен Supabase Storage.
-- **Размер загрузки** через функцию — до 4,5 МБ: большие DWG/PDF так не загрузить (нужна прямая загрузка в Storage).
-- **DWG** не конвертируются: программ LibreDWG/ODA на Vercel нет. DXF и PDF работают.
+Как устроены файлы в облаке (`STORAGE=supabase`):
+- **Загрузка**: браузер просит у Django подписанную ссылку (`POST /api/uploads/sign`), сам отправляет файл
+  в Storage с прогрессом (лимит функций Vercel 4,5 МБ не мешает, до 300 МБ), затем `POST /api/uploads/complete` —
+  Django забирает файл во временную папку и проверяет. Локально загрузка идёт обычной формой на диск.
+- **Скачивание** чертежей, PDF и отчётов — по коротким (5 минут) подписанным ссылкам. Бакеты закрытые.
+- **Чтение**: перед проверкой Django подтягивает файлы проекта из Storage в `/tmp`.
+- **Кэш карты** OpenStreetMap общий, в бакете `cache`.
+
+Ограничения облака:
+- **DWG** не конвертируются (LibreDWG/ODA на Vercel нет): файл сохраняется со статусом «Нужна конвертация»
+  и подсказкой загрузить DXF. DXF и PDF работают. Конвертация DWG — в локальной установке.
 - **Слежение за папкой** (`watch_projects`) не работает — только загрузка через сайт.
-- **PDF-отчёты**: на Vercel нет шрифтов Arial, кириллица и казахские буквы в PDF не отобразятся без своего шрифта в репозитории.
+- **PDF-отчёты** используют шрифт DejaVu Sans из `backend/checks/fonts/` — кириллица и казахские буквы есть и на Vercel.
 
 ## Файлы
 

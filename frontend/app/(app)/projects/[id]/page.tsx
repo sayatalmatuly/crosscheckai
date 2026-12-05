@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { CalendarClock, ChevronRight, FolderOpen, Info, Upload } from "lucide-react";
-import { fmtDate, fmtPct, fmtTime, PHASE, send, STATUS, usePoll, type ActivityRow, type DrawingRow, type ProjectRow } from "@/lib/api";
+import { fmtDate, fmtPct, fmtTime, PHASE, send, STATUS, uploadProjectFiles, usePoll, type ActivityRow, type DrawingRow, type ProjectRow } from "@/lib/api";
 import dynamic from "next/dynamic";
 import { DrawingsTable } from "@/components/DrawingsTable";
 
@@ -18,24 +18,23 @@ function UploadCard({ project, calc, onDone }: { project: ProjectRow; calc: stri
   const calcRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const fd = new FormData();
-    if (drawing.current?.files?.[0]) fd.append("drawing", drawing.current.files[0]);
-    if (calcRef.current?.files?.[0]) fd.append("calc", calcRef.current.files[0]);
-    if (![...fd.keys()].length) { setMsg({ ok: false, text: tr("Выберите чертёж и/или расчёт") }); return; }
-    setBusy(true); setMsg(null);
+    const files = { drawing: drawing.current?.files?.[0], calc: calcRef.current?.files?.[0] };
+    if (!files.drawing && !files.calc) { setMsg({ ok: false, text: tr("Выберите чертёж и/или расчёт") }); return; }
+    setBusy(true); setMsg(null); setProgress(null);
     try {
-      const r = await send<{ saved: string[]; checks: { issues: number; error: string }[] }>(`/api/projects/${project.id}/upload`, "POST", fd);
+      const r = await uploadProjectFiles(project.id, files, (pct, name) => setProgress(`${name}: ${pct}%`));
       const found = r.checks.reduce((s, c) => s + c.issues, 0);
       const err = r.checks.find((c) => c.error)?.error;
-      setMsg({ ok: !err, text: err ? err : r.checks.length
+      setMsg({ ok: !err, text: err ? trServer(err) : r.checks.length
         ? tr("Сохранено: {files}. Проверено чертежей: {n}, расхождений: {found}", { files: r.saved.join(", "), n: r.checks.length, found })
         : tr("Сохранено: {files}. Изменений для проверки нет", { files: r.saved.join(", ") }) });
       if (drawing.current) drawing.current.value = "";
       if (calcRef.current) calcRef.current.value = "";
       onDone();
-    } catch (x) { setMsg({ ok: false, text: (x as Error).message }); } finally { setBusy(false); }
+    } catch (x) { setMsg({ ok: false, text: trServer((x as Error).message) }); } finally { setBusy(false); setProgress(null); }
   };
   return (
     <Card title={tr(tr("Загрузить чертёж и расчёт"))}>
@@ -52,7 +51,7 @@ function UploadCard({ project, calc, onDone }: { project: ProjectRow; calc: stri
         <label className="block text-xs text-muted">{tr("Расчёт (.csv, .xlsx или .xls: element, b, h, n_bars, d_bar)")}{calc && <> {tr("· сейчас:")} <span className="text-fg">{calc}</span></>}
           <input ref={calcRef} type="file" accept=".csv,.xlsx,.xls" className="input mt-1 file:mr-3 file:rounded-lg file:border-0 file:bg-accent/20 file:px-2 file:py-1 file:text-fg" />
         </label>
-        <button className="btn-primary" disabled={busy}><Upload size={16} />{busy ? tr("Проверяю…") : tr("Загрузить и проверить")}</button>
+        <button className="btn-primary" disabled={busy}><Upload size={16} />{busy ? (progress ?? tr("Проверяю…")) : tr("Загрузить и проверить")}</button>
         {msg && <p className={`text-sm ${msg.ok ? "text-ok" : "text-crit"}`}>{msg.text}</p>}
       </form>
     </Card>

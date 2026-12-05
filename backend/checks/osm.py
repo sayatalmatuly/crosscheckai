@@ -54,9 +54,18 @@ def _query(q, timeout=40):
 
 
 def _tile_buildings(ty, tx):
+    from . import storage
     path = cache_dir() / f"{ty}_{tx}.json"
     if path.exists() and time.time() - path.stat().st_mtime < TTL:
         return json.loads(path.read_text(encoding="utf-8"))
+    if storage.cloud():  # в облаке /tmp живёт недолго — общий кэш в Storage
+        try:
+            raw = storage.download("cache", f"osm/{ty}_{tx}.json")
+            if raw:
+                path.write_bytes(raw)
+                return json.loads(raw)
+        except storage.StorageError:
+            pass
     s, w = ty * TILE, tx * TILE
     n, e = s + TILE, w + TILE
     q = f'[out:json][timeout:30];way["building"]({s:.4f},{w:.4f},{n:.4f},{e:.4f});out geom tags;'
@@ -74,6 +83,11 @@ def _tile_buildings(ty, tx):
                         levels=tags.get("building:levels"), height=tags.get("height"),
                         coords=[[round(p["lon"], 7), round(p["lat"], 7)] for p in geom]))
     path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    if storage.cloud():
+        try:
+            storage.upload("cache", f"osm/{ty}_{tx}.json", path.read_bytes(), "application/json")
+        except storage.StorageError:
+            pass
     return out
 
 

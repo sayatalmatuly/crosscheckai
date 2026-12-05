@@ -10,6 +10,8 @@ urlpatterns = [
     path("projects", views.projects),
     path("projects/<int:pk>", views.project_detail),
     path("projects/<int:pk>/upload", views.project_upload),
+    path("uploads/sign", views.upload_sign),
+    path("uploads/complete", views.upload_complete),
     path("drawings", views.drawings),
     path("drawings/<int:pk>", views.drawing_detail),
     path("drawings/<int:pk>/geometry", views.drawing_geometry),

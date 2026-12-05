@@ -117,7 +117,9 @@ def convert_dwg(folder, conv):
         if dxf.exists() and dxf.stat().st_mtime >= dwg.stat().st_mtime:
             continue
         if not conv:
-            errors[dwg] = "нет конвертера DWG → DXF: установите LibreDWG (brew install libredwg) или ODA File Converter"
+            errors[dwg] = ("Конвертация DWG доступна в локальной установке; загрузите DXF"
+                           if getattr(settings, "ON_VERCEL", False) else
+                           "нет конвертера DWG → DXF: установите LibreDWG (brew install libredwg) или ODA File Converter")
             continue
         try:
             err = _convert_one(dwg, dxf, conv)
@@ -141,6 +143,14 @@ def section_of(filename):
 
 def safe_folder_name(name):
     return re.sub(r"[^\w\-№ ]+", "", name).strip().replace(" ", "_") or "Проект"
+
+
+def local_project_dir(project, force_sync=False):
+    """Папка проекта на диске; в облаке перед этим подтягивает файлы из Supabase Storage."""
+    from . import storage
+    d = project_dir(project)
+    storage.sync_folder(project.folder, d, force=force_sync)
+    return d
 
 
 def project_dir(project):
@@ -448,7 +458,7 @@ def calc_info(project, latest=None):
     """Файл расчёта проекта: формат, число элементов, ошибки, привязанные чертежи."""
     if not project.folder:
         return dict(file=None)
-    calc = find_calc(settings.PROJECTS_DIR / project.folder)
+    calc = find_calc(local_project_dir(project))
     if not calc:
         return dict(file=None)
     try:
@@ -472,5 +482,5 @@ def recheck_project(project):
         d.calc_mtime = -1
         d.save(update_fields=["calc_mtime"])
     if project.folder:
-        return scan_project(project, settings.PROJECTS_DIR / project.folder, find_oda())
+        return scan_project(project, local_project_dir(project, force_sync=True), find_oda())
     return []

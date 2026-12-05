@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronRight, Columns3, Search, Upload, X } from "lucide-react";
-import { send, usePoll } from "@/lib/api";
+import { send, uploadProjectFiles, usePoll } from "@/lib/api";
 import { tr } from "@/lib/i18n";
 import { Badge, Card, Empty, Loading, Offline } from "@/components/ui";
 
@@ -85,9 +85,8 @@ export default function CalcPage() {
   const upload = async () => {
     const f = file.current?.files?.[0];
     if (!f) return;
-    const fd = new FormData(); fd.append("calc", f);
     setUpMsg(tr("Загружаю…"));
-    try { await send(`/api/projects/${id}/upload`, "POST", fd); setUpMsg(tr("Расчёт загружен, чертежи перепроверены")); reload(); }
+    try { await uploadProjectFiles(id, { calc: f }, (pct) => setUpMsg(`${tr("Загружаю…")} ${pct}%`)); setUpMsg(tr("Расчёт загружен, чертежи перепроверены")); reload(); }
     catch (x) { setUpMsg((x as Error).message); }
     if (file.current) file.current.value = "";
   };

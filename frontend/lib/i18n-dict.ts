@@ -506,7 +506,14 @@ export const DICT: Record<"kk" | "en", Record<string, string>> = {
   "Обновлено расхождение": "Сәйкессіздік жаңартылды",
   "не число в одном из столбцов": "бағандардың бірінде сан емес мән",
   "Расчёт не прочитан: {e}": "Есеп оқылмады: {e}",
-  "В NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY указан СЕКРЕТНЫЙ ключ (sb_secret_ / service_role). Замените на publishable-ключ.": "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ішінде ҚҰПИЯ кілт көрсетілген (sb_secret_ / service_role). Оны publishable кілтіне ауыстырыңыз."
+  "В NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY указан СЕКРЕТНЫЙ ключ (sb_secret_ / service_role). Замените на publishable-ключ.": "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ішінде ҚҰПИЯ кілт көрсетілген (sb_secret_ / service_role). Оны publishable кілтіне ауыстырыңыз.",
+  "Нет связи с сервером проверки. Проверьте /api/health и переменные окружения в Vercel": "Тексеру серверімен байланыс жоқ. /api/health бетін және Vercel орта айнымалыларын тексеріңіз",
+  "Хранилище отклонило файл": "Қойма файлды қабылдамады",
+  "Не удалось загрузить файл в хранилище": "Файлды қоймаға жүктеу мүмкін болмады",
+  "Конвертация DWG доступна в локальной установке; загрузите DXF": "DWG түрлендіру тек жергілікті орнатуда қолжетімді; DXF жүктеңіз",
+  "файл не найден в хранилище — загрузка не завершилась": "файл қоймада табылмады — жүктеу аяқталмады",
+  "файл больше 300 МБ": "файл 300 МБ-тан үлкен",
+  "Нужна конвертация": "Түрлендіру қажет"
  },
  "en": {
   "Как работает": "How it works",
@@ -1014,6 +1021,13 @@ export const DICT: Record<"kk" | "en", Record<string, string>> = {
   "Обновлено расхождение": "Mismatch updated",
   "не число в одном из столбцов": "not a number in one of the columns",
   "Расчёт не прочитан: {e}": "Calculation not read: {e}",
-  "В NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY указан СЕКРЕТНЫЙ ключ (sb_secret_ / service_role). Замените на publishable-ключ.": "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY contains a SECRET key (sb_secret_ / service_role). Replace it with the publishable key."
+  "В NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY указан СЕКРЕТНЫЙ ключ (sb_secret_ / service_role). Замените на publishable-ключ.": "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY contains a SECRET key (sb_secret_ / service_role). Replace it with the publishable key.",
+  "Нет связи с сервером проверки. Проверьте /api/health и переменные окружения в Vercel": "No connection to the check server. Check /api/health and the Vercel environment variables",
+  "Хранилище отклонило файл": "Storage rejected the file",
+  "Не удалось загрузить файл в хранилище": "Could not upload the file to storage",
+  "Конвертация DWG доступна в локальной установке; загрузите DXF": "DWG conversion is available in the local install only; upload a DXF",
+  "файл не найден в хранилище — загрузка не завершилась": "file not found in storage — the upload did not finish",
+  "файл больше 300 МБ": "file is larger than 300 MB",
+  "Нужна конвертация": "Needs conversion"
  }
 };

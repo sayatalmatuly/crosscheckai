@@ -190,7 +190,7 @@ export default function DrawingPage() {
           <div className="flex-1">
             <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : check.note ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
             <div className="text-sm text-muted">
-              {check?.error ? check.error : check?.note ? trServer(check.note) : check ? (issues.length
+              {check?.error ? trServer(check.error) : check?.note ? trServer(check.note) : check ? (issues.length
                 ? <>{tr("Обнаружено")} <span className="rounded bg-accent px-1.5 font-bold text-white">{issues.length}</span> {plural(issues.length)}</>
                 : tr("Расхождений с расчётом нет")) : tr("Сохраните чертёж в папку проекта")}
             </div>

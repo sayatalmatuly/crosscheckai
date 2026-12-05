@@ -178,7 +178,9 @@ def _font():
 
     if "CC" in pdfmetrics.getRegisteredFontNames():
         return "CC", "CC-Bold"
-    candidates = [("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+    own = Path(__file__).resolve().parent / "fonts"  # DejaVu Sans в репозитории — работает и на Vercel
+    candidates = [(str(own / "DejaVuSans.ttf"), str(own / "DejaVuSans-Bold.ttf")),
+                  ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
                   ("/Library/Fonts/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf"),
                   ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
                   ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf")]
@@ -318,5 +320,8 @@ def generate(project, drawing, fmt, lang, profile):
     base = S.safe_folder_name(project.name)[:40]
     name = f"{base}{('_' + Path(drawing.name).stem[:30]) if drawing else ''}_{stamp}_{lang}.{fmt}"
     (folder / name).write_bytes(content)
+    from . import storage
+    if storage.cloud():
+        storage.upload("reports", name, content)
     return Report.objects.create(organization=project.organization, project=project, drawing=drawing,
                                  created_by=profile, fmt=fmt, lang=lang, file=f"reports/{name}", issues=len(data["rows"]))
