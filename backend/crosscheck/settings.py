@@ -19,7 +19,12 @@ PROJECTS_DIR = Path(os.environ.get("CROSSCHECK_PROJECTS",
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-crosscheck-local-key")
 DEBUG = os.environ.get("DJANGO_DEBUG", "0" if ON_VERCEL else "1") == "1"
+# Обязательные на сервере переменные. На Vercel проверка — при старте функции (crosscheck/wsgi.py),
+# а не здесь: настройки читаются ещё при сборке, где переменных может не быть.
+MISSING_ENV = []
 if not DEBUG and SECRET_KEY.startswith("dev-only"):
+    MISSING_ENV.append("DJANGO_SECRET_KEY")
+if not ON_VERCEL and MISSING_ENV:
     raise RuntimeError("DJANGO_DEBUG=0: задайте DJANGO_SECRET_KEY в backend/.env")
 # Django слушает только локально (сайт ходит к нему через прокси Next.js), поэтому хватает localhost
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if h.strip()]
@@ -27,6 +32,12 @@ if ON_VERCEL:
     ALLOWED_HOSTS += [".vercel.app"] + [h for h in (os.environ.get("VERCEL_URL"), os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")) if h]
 if DEBUG:
     ALLOWED_HOSTS.append("*")
+if ON_VERCEL:
+    # Vercel принимает HTTPS и передаёт запрос дальше по HTTP с заголовком X-Forwarded-Proto
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
 # Свой домен на Vercel: DJANGO_ALLOWED_HOSTS=crosscheck.kz и DJANGO_CSRF_TRUSTED_ORIGINS=https://crosscheck.kz
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 
@@ -76,7 +87,7 @@ WSGI_APPLICATION = "crosscheck.wsgi.application"
 
 # По умолчанию SQLite; если задан DATABASE_URL (например, Postgres в Supabase) — он.
 if ON_VERCEL and not os.environ.get("DATABASE_URL"):
-    raise RuntimeError("На Vercel нужен DATABASE_URL (Supabase Postgres): SQLite там не сохраняется между запросами")
+    MISSING_ENV.append("DATABASE_URL")  # SQLite на Vercel не сохраняется между запросами
 if os.environ.get("DATABASE_URL"):
     DATABASES = {"default": dj_database_url.config(conn_max_age=60, ssl_require=os.environ.get("DATABASE_SSL", "1") == "1")}
     if str(DATABASES["default"].get("PORT")) == "6543":
@@ -87,7 +98,7 @@ else:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
+            "NAME": WRITABLE / "db.sqlite3" if ON_VERCEL else BASE_DIR / "db.sqlite3",
             # watch_projects и runserver пишут в базу одновременно
             "OPTIONS": {"timeout": 20},
         }
