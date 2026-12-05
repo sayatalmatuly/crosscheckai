@@ -8,17 +8,27 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")  # ключи Supabase и DATABASE_URL — в backend/.env (не в git)
 
+# На Vercel (переменная VERCEL задаётся платформой) файловая система только для чтения, кроме /tmp,
+# а /tmp живёт только пока жив экземпляр функции.
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+WRITABLE = Path("/tmp/crosscheck") if ON_VERCEL else BASE_DIR
+
 # Папка, за которой следит watch_projects: projects/<Проект>/*.dxf + calc.csv|calc.xlsx
-PROJECTS_DIR = Path(os.environ.get("CROSSCHECK_PROJECTS", BASE_DIR.parent / "projects")).resolve()
+PROJECTS_DIR = Path(os.environ.get("CROSSCHECK_PROJECTS",
+                                   WRITABLE / "projects" if ON_VERCEL else BASE_DIR.parent / "projects")).resolve()
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-crosscheck-local-key")
-DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"
+DEBUG = os.environ.get("DJANGO_DEBUG", "0" if ON_VERCEL else "1") == "1"
 if not DEBUG and SECRET_KEY.startswith("dev-only"):
     raise RuntimeError("DJANGO_DEBUG=0: задайте DJANGO_SECRET_KEY в backend/.env")
 # Django слушает только локально (сайт ходит к нему через прокси Next.js), поэтому хватает localhost
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]").split(",") if h.strip()]
+if ON_VERCEL:
+    ALLOWED_HOSTS += [".vercel.app"] + [h for h in (os.environ.get("VERCEL_URL"), os.environ.get("VERCEL_PROJECT_PRODUCTION_URL")) if h]
 if DEBUG:
     ALLOWED_HOSTS.append("*")
+# Свой домен на Vercel: DJANGO_ALLOWED_HOSTS=crosscheck.kz и DJANGO_CSRF_TRUSTED_ORIGINS=https://crosscheck.kz
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if o.strip()]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -65,6 +75,8 @@ TEMPLATES = [
 WSGI_APPLICATION = "crosscheck.wsgi.application"
 
 # По умолчанию SQLite; если задан DATABASE_URL (например, Postgres в Supabase) — он.
+if ON_VERCEL and not os.environ.get("DATABASE_URL"):
+    raise RuntimeError("На Vercel нужен DATABASE_URL (Supabase Postgres): SQLite там не сохраняется между запросами")
 if os.environ.get("DATABASE_URL"):
     DATABASES = {"default": dj_database_url.config(conn_max_age=60, ssl_require=os.environ.get("DATABASE_SSL", "1") == "1")}
     if str(DATABASES["default"].get("PORT")) == "6543":
@@ -89,13 +101,25 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"  # Vercel сам выполняет collectstatic при сборке
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Supabase Auth: фронтенд передаёт access token, Django проверяет подпись.
 # Без SUPABASE_URL — демо-режим: API открыто (только для локальной сети).
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").strip()
-SUPABASE_JWT_SECRET = os.environ.get("SUPABASE_JWT_SECRET", "").strip()  # только для старых проектов (HS256)
+SUPABASE_JWT_SECRET = os.environ.get("SUPABASE_JWT_SECRET", "").strip()  # legacy: только для старых проектов (HS256)
 SUPABASE_JWT_AUDIENCE = os.environ.get("SUPABASE_JWT_AUDIENCE", "authenticated")
+# Секретный ключ (sb_secret_… или service_role) — только здесь, на сервере: нужен для приглашений по email
+SUPABASE_SECRET_KEY = os.environ.get("SUPABASE_SECRET_KEY", "").strip()
+if not SUPABASE_SECRET_KEY and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
+    # старое имя переменной — читаем, но предупреждаем
+    SUPABASE_SECRET_KEY = os.environ["SUPABASE_SERVICE_ROLE_KEY"].strip()
+    import logging as _l
+    _l.getLogger("crosscheck").warning("SUPABASE_SERVICE_ROLE_KEY устарело: используйте SUPABASE_SECRET_KEY (sb_secret_…)")
+if SUPABASE_JWT_SECRET:
+    import logging as _l
+    _l.getLogger("crosscheck").warning("Задан legacy SUPABASE_JWT_SECRET: нужен только проектам с подписью HS256; "
+                                       "новые проекты проверяются по JWKS без него")
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["checks.auth.SupabaseAuthentication"],
@@ -113,4 +137,7 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 
 # Кэш контуров зданий OpenStreetMap (Overpass API)
-OSM_CACHE_DIR = BASE_DIR / "cache" / "osm"
+OSM_CACHE_DIR = WRITABLE / "cache" / "osm"
+
+# Сформированные отчёты и прочие файлы, создаваемые сервером (не в git)
+MEDIA_ROOT = WRITABLE / "media"

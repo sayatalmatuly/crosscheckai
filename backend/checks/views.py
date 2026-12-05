@@ -1,4 +1,6 @@
 """JSON API для фронтенда на Next.js."""
+import math
+import urllib.parse
 from pathlib import Path
 
 from django.db.models import Q
@@ -30,10 +32,15 @@ def activity_rows(org, limit=8, project=None):
                  created_at=a.created_at) for a in qs[:limit]]
 
 
+def person(p):
+    return dict(id=p.id, name=p.full_name, initials=p.initials) if p else None
+
+
 def issue_row(i):
     return dict(id=i.id, number=i.number, element=i.element, kind=i.kind, level=i.level, title=i.title,
                 message=i.message, fix=i.fix, location=i.location, sheet=i.sheet,
-                drawing_value=i.drawing_value, calc_value=i.calc_value, details=i.details, x=i.x, y=i.y)
+                drawing_value=i.drawing_value, calc_value=i.calc_value, details=i.details, x=i.x, y=i.y,
+                status=i.status, assignee=person(i.assignee))
 
 
 def nav_counts(org, latest):
@@ -391,6 +398,10 @@ def project_site(request, pk):
         site["building"] = dict(lng=float(b["lng"]), lat=float(b["lat"]), rotation=float(b.get("rotation", 0)) % 360) if b else {}
     if "drawing_id" in data:
         site["drawing_id"] = data["drawing_id"]
+    if "floors" in data:
+        site["floors"] = max(1, min(60, int(data["floors"] or 1)))
+    if "floor_height" in data:
+        site["floor_height"] = max(2.4, min(8.0, float(data["floor_height"] or 3)))
     p.site = site
     p.save(update_fields=["site"])
     return Response(map_project(p, S.latest_checks(org)))
@@ -407,3 +418,231 @@ def osm_buildings(request):
         return Response(osm.buildings(s, w, n, e))
     except osm.OverpassError as ex:
         return Response({"error": str(ex), "buildings": []}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+# ---------------------------------------------------------------- расхождения: статус и ответственный
+
+@api_view(["GET", "PATCH"])
+def issue_detail(request, pk):
+    from .models import Issue, IssueEvent, Profile
+    org = S.current_org()
+    i = get_object_or_404(Issue.objects.select_related("check_run__drawing__project", "assignee"),
+                          pk=pk, check_run__drawing__project__organization=org)
+    if request.method == "PATCH":
+        actor = S.current_profile()
+        if "status" in request.data and request.data["status"] in dict(Issue.STATUSES) and request.data["status"] != i.status:
+            IssueEvent.objects.create(issue=i, actor=actor, kind="status", value_from=i.status, value_to=request.data["status"])
+            i.status = request.data["status"]
+        if "assignee_id" in request.data:
+            new = Profile.objects.filter(pk=request.data["assignee_id"], organization=org).first() if request.data["assignee_id"] else None
+            if new != i.assignee:
+                IssueEvent.objects.create(issue=i, actor=actor, kind="assign",
+                                          value_from=i.assignee.full_name if i.assignee else "", value_to=new.full_name if new else "")
+                i.assignee = new
+        i.save()
+        d = i.check_run.drawing
+        Activity.objects.create(organization=org, actor=actor, project=d.project, target=f"{i.element} · {d.name}",
+                                action="Обновлено расхождение")
+    events = [dict(id=e.id, kind=e.kind, value_from=e.value_from, value_to=e.value_to, created_at=e.created_at,
+                   actor=e.actor.full_name if e.actor else "") for e in i.events.select_related("actor")]
+    return Response(dict(issue=issue_row(i), events=events))
+
+
+# ---------------------------------------------------------------- команда и приглашения
+
+def _open_issue_counts(org):
+    """Открытые расхождения (последние проверки) по ответственным."""
+    latest = S.latest_checks(org)
+    counts = {}
+    for c in latest.values():
+        for i in c.issues.filter(status__in=("open", "in_progress")).exclude(assignee=None):
+            counts[i.assignee_id] = counts.get(i.assignee_id, 0) + 1
+    return counts
+
+
+@api_view(["GET", "POST"])
+def team(request):
+    from .models import Invite, Profile
+    org = S.current_org()
+    me = S.current_profile()
+    if request.method == "POST":
+        name = (request.data.get("full_name") or "").strip()
+        if not name:
+            return Response({"error": "укажите имя"}, status=status.HTTP_400_BAD_REQUEST)
+        p = Profile.objects.create(organization=org, full_name=name, email=(request.data.get("email") or "").strip(),
+                                   position=request.data.get("position", ""), role=request.data.get("role", "engineer"))
+        return Response({"id": p.id}, status=status.HTTP_201_CREATED)
+    counts = _open_issue_counts(org)
+    members = []
+    for p in org.members.all().order_by("-role", "full_name"):
+        last = Activity.objects.filter(actor=p).first()
+        members.append(dict(id=p.id, full_name=p.full_name, initials=p.initials, email=p.email, position=p.position,
+                            role=p.role, is_demo=p.is_demo, is_me=p.id == me.id, linked=bool(p.auth_id),
+                            open_issues=counts.get(p.id, 0), actions=Activity.objects.filter(actor=p).count(),
+                            last=dict(action=last.action, target=last.target, created_at=last.created_at) if last else None))
+    unassigned = 0
+    for c in S.latest_checks(org).values():
+        unassigned += c.issues.filter(status__in=("open", "in_progress"), assignee=None).count()
+    invites = [dict(id=v.id, email=v.email, full_name=v.full_name, role=v.role, status=v.status, error=v.error,
+                    created_at=v.created_at) for v in Invite.objects.filter(organization=org)[:30]]
+    from .auth import auth_enabled
+    return Response(dict(members=members, invites=invites, unassigned=unassigned, activity=activity_rows(org, 15),
+                         can_email=bool(auth_enabled() and S.settings.SUPABASE_SECRET_KEY)))
+
+
+@api_view(["PATCH", "DELETE"])
+def team_member(request, pk):
+    from .models import Profile
+    org = S.current_org()
+    p = get_object_or_404(Profile, pk=pk, organization=org)
+    if request.method == "DELETE":
+        if p.id == S.current_profile().id:
+            return Response({"error": "нельзя удалить себя"}, status=status.HTTP_400_BAD_REQUEST)
+        p.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    for f in ("full_name", "email", "position", "phone"):
+        if f in request.data:
+            setattr(p, f, str(request.data[f]).strip())
+    if request.data.get("role") in dict(Profile.ROLES):
+        p.role = request.data["role"]
+    p.save()
+    return Response({"ok": True})
+
+
+@api_view(["POST"])
+def team_invite(request):
+    """Приглашение по email: при настроенном Supabase — письмо через Admin API, иначе запись «ожидает» + ссылка."""
+    import json as _json
+    import urllib.request
+    from .auth import auth_enabled
+    from .models import Invite, Profile
+    org = S.current_org()
+    email = (request.data.get("email") or "").strip().lower()
+    if "@" not in email:
+        return Response({"error": "укажите email"}, status=status.HTTP_400_BAD_REQUEST)
+    name = (request.data.get("full_name") or "").strip() or email.split("@")[0]
+    role = request.data.get("role") if request.data.get("role") in dict(Profile.ROLES) else "engineer"
+    inv = Invite.objects.create(organization=org, email=email, full_name=name, role=role, invited_by=S.current_profile())
+    # профиль заранее: при первом входе с этой почтой пользователь привяжется к нему (см. current_profile)
+    if not Profile.objects.filter(organization=org, email__iexact=email).exists():
+        Profile.objects.create(organization=org, full_name=name, email=email, role=role)
+    origin = request.data.get("origin") or "http://localhost:3000"
+    key = S.settings.SUPABASE_SECRET_KEY
+    if auth_enabled() and key:
+        try:
+            headers = {"apikey": key, "Content-Type": "application/json"}
+            if key.startswith("eyJ"):  # старый service_role JWT передаётся ещё и как Bearer
+                headers["Authorization"] = f"Bearer {key}"
+            body = _json.dumps({"email": email, "data": {"full_name": name}}).encode()
+            url = S.settings.SUPABASE_URL.rstrip("/") + "/auth/v1/invite?redirect_to=" + urllib.parse.quote(origin + "/dashboard")
+            urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers, method="POST"), timeout=15)
+            inv.status = "sent"
+        except Exception as e:
+            inv.error = f"Supabase не отправил приглашение: {e}"
+        inv.save()
+    return Response(dict(id=inv.id, status=inv.status, error=inv.error,
+                         link=f"{origin}/signup?email={urllib.parse.quote(email)}"))
+
+
+# ---------------------------------------------------------------- расчёты
+
+@api_view(["GET"])
+def calcs(request):
+    org = S.current_org()
+    latest = S.latest_checks(org)
+    out = []
+    for p in org.projects.all():
+        info = S.calc_info(p)
+        drawings = [d for d in p.drawings.filter(kind="dxf")]
+        checks = [latest[d.id] for d in drawings if d.id in latest]
+        out.append(dict(project=dict(id=p.id, name=p.name, is_demo=p.is_demo), calc=info,
+                        drawings=[dict(id=d.id, name=d.name) for d in drawings],
+                        issues=sum(c.issues_total for c in checks), critical=sum(c.issues_critical for c in checks),
+                        checked=sum(1 for c in checks if c.elements_total)))
+    return Response(dict(projects=out))
+
+
+@api_view(["GET", "PUT"])
+def calc_detail(request, pk):
+    from . import checker
+    org = S.current_org()
+    p = get_object_or_404(Project, pk=pk, organization=org)
+    calc = S.find_calc(S.settings.PROJECTS_DIR / p.folder) if p.folder else None
+    if request.method == "PUT":  # сопоставление столбцов
+        mapping = {k: v for k, v in (request.data.get("mapping") or {}).items() if k in checker.FIELDS and v}
+        p.calc_mapping = mapping
+        p.save(update_fields=["calc_mapping"])
+        S.recheck_project(p)
+    if not calc:
+        return Response(dict(project=dict(id=p.id, name=p.name), file=None))
+    data = checker.calc_rows(calc, p.calc_mapping)
+    headers, preview = checker.calc_headers(calc)
+    # расхождения по элементам из последних проверок чертежей проекта
+    latest = S.latest_checks(org)
+    by_el = {}
+    for d in p.drawings.filter(kind="dxf"):
+        c = latest.get(d.id)
+        if c:
+            for i in c.issues.all():
+                by_el.setdefault(checker.norm(i.element), []).append(
+                    dict(drawing_id=d.id, drawing=d.name, number=i.number, title=i.title, level=i.level))
+    rows = []
+    for r in data["rows"]:
+        a_s = round(r["n"] * math.pi * r["d"] ** 2 / 4 / 100, 2) if r["n"] and r["d"] else None  # см²
+        rows.append(dict(r, a_s=a_s, issues=by_el.get(checker.norm(r["name"]), [])))
+    return Response(dict(project=dict(id=p.id, name=p.name), file=calc.name, fmt=calc.suffix.lower().lstrip("."),
+                         headers=headers, preview=preview, mapping=data["mapping"], saved_mapping=p.calc_mapping,
+                         missing=data["missing"], fields=list(checker.FIELDS), rows=rows))
+
+
+# ---------------------------------------------------------------- отчёты
+
+@api_view(["GET", "POST"])
+def reports_list(request):
+    from . import reports
+    from .models import Drawing as Dwg, Report
+    org = S.current_org()
+    if request.method == "POST":
+        p = get_object_or_404(Project, pk=request.data.get("project_id"), organization=org)
+        d = Dwg.objects.filter(pk=request.data.get("drawing_id"), project=p).first() if request.data.get("drawing_id") else None
+        fmt = request.data.get("format", "pdf")
+        r = reports.generate(p, d, fmt if fmt in ("pdf", "xlsx", "csv") else "pdf", request.data.get("lang", "ru"),
+                             S.current_profile())
+        Activity.objects.create(organization=org, actor=S.current_profile(), project=p,
+                                target=Path(r.file).name, action="Сформирован отчёт")
+        return Response(dict(id=r.id, url=f"/api/reports/{r.id}/file"), status=status.HTTP_201_CREATED)
+    items = Report.objects.filter(organization=org).select_related("project", "drawing", "created_by")[:50]
+    return Response(dict(reports=[dict(id=r.id, project=dict(id=r.project_id, name=r.project.name),
+                                       drawing=dict(id=r.drawing_id, name=r.drawing.name) if r.drawing else None,
+                                       fmt=r.fmt, lang=r.lang, issues=r.issues, created_at=r.created_at,
+                                       author=r.created_by.full_name if r.created_by else "",
+                                       name=Path(r.file).name, url=f"/api/reports/{r.id}/file") for r in items]))
+
+
+@api_view(["GET"])
+def report_preview(request):
+    from . import reports
+    from .models import Drawing as Dwg
+    org = S.current_org()
+    p = get_object_or_404(Project, pk=request.GET.get("project"), organization=org)
+    d = Dwg.objects.filter(pk=request.GET.get("drawing"), project=p).first() if request.GET.get("drawing") else None
+    data = reports.collect(p, d)
+    return Response(dict(compliance=data["compliance"], ok=data["ok"], total=data["total"], levels=data["levels"],
+                         notes=data["notes"], drawings=[dict(id=x.id, name=x.name) for x in p.drawings.filter(kind="dxf")],
+                         issues=[dict(issue_row(r["issue"]), drawing=dict(id=r["drawing"].id, name=r["drawing"].name))
+                                 for r in data["rows"]]))
+
+
+def report_file(request, pk):
+    from django.http import FileResponse, Http404, JsonResponse
+    from .auth import authenticate_request
+    from .models import Report
+    if not authenticate_request(request):
+        return JsonResponse({"error": "нужен вход"}, status=401)
+    r = get_object_or_404(Report, pk=pk, organization=S.current_org())
+    path = (S.settings.MEDIA_ROOT / r.file).resolve()
+    if S.settings.MEDIA_ROOT.resolve() not in path.parents or not path.exists():
+        raise Http404("файл отчёта не найден")
+    ctype = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8",
+             "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}[r.fmt]
+    return FileResponse(open(path, "rb"), as_attachment=True, filename=path.name, content_type=ctype)

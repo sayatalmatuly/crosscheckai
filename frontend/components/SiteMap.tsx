@@ -9,15 +9,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Crosshair, Info, MapPin, Move, PenLine, RotateCw, Trash2, X } from "lucide-react";
 import { apiFetch, send, STATUS, usePoll, type ProjectStatus } from "@/lib/api";
 import { Badge } from "./ui";
+import SiteMap3D from "./SiteMap3D";
 
 type LngLat = [number, number];
-interface Site { parcel?: LngLat[]; setback?: number; building?: { lng: number; lat: number; rotation: number }; drawing_id?: number }
+interface Site { parcel?: LngLat[]; setback?: number; building?: { lng: number; lat: number; rotation: number }; drawing_id?: number;
+  floors?: number; floor_height?: number }
 interface Footprint { points: [number, number][]; source: string; width: number; depth: number; area: number }
 interface MapProject {
   id: number; name: string; city: string; status: ProjectStatus; is_demo: boolean; critical: number; site: Site;
   drawing: { id: number; name: string } | null; drawings: { id: number; name: string }[]; footprint: Footprint | null;
 }
-interface OsmBuilding { id: number; name: string; kind: string; levels: string | null; coords: LngLat[] }
+interface OsmBuilding { id: number; name: string; kind: string; levels: string | null; height?: string | null; coords: LngLat[] }
 
 const M_LAT = 110540;
 const mLng = (lat: number) => 111320 * Math.cos((lat * Math.PI) / 180);
@@ -87,6 +89,7 @@ export default function SiteMap({ projectId, compact = false }: { projectId?: nu
   const [osmState, setOsmState] = useState<{ loading: boolean; error: string | null; note: string | null }>({ loading: false, error: null, note: null });
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [zoom, setZoom] = useState(14);
+  const [view, setView] = useState<"2d" | "3d">("2d");
 
   const projects = useMemo(() => data?.projects ?? [], [data]);
   const sel = projects.find((p) => p.id === selectedId) ?? null;
@@ -186,7 +189,8 @@ export default function SiteMap({ projectId, compact = false }: { projectId?: nu
   // ---------------------------------------------------------------- проверка размещения
   const buildingRing = useMemo(() => (sel?.footprint && site?.building ? placeFootprint(sel.footprint, site.building) : null), [sel, site]);
   const others = useMemo(() => projects.filter((p) => p.id !== selectedId && p.footprint && p.site?.building)
-    .map((p) => ({ name: p.name, ring: placeFootprint(p.footprint!, p.site.building!) })), [projects, selectedId]);
+    .map((p) => ({ name: p.name, ring: placeFootprint(p.footprint!, p.site.building!),
+      height: (p.site.floors ?? 5) * (p.site.floor_height ?? 3) })), [projects, selectedId]);
   const osmList = useMemo(() => [...osm.values()], [osm]);
   const check = useMemo(() => (buildingRing && site ? evaluate(buildingRing, site, osmList, others) : null), [buildingRing, site, osmList, others]);
 
@@ -352,7 +356,24 @@ export default function SiteMap({ projectId, compact = false }: { projectId?: nu
   return (
     <div className={`grid gap-4 ${compact ? "lg:grid-cols-[minmax(0,1fr)_320px]" : "xl:grid-cols-[minmax(0,1fr)_340px]"}`}>
       <div className="card relative self-start overflow-hidden p-0">
-        <div ref={mapEl} className={compact ? "h-[560px]" : "h-[calc(100vh-150px)] min-h-[560px]"} style={{ background: "#0b1220" }} />
+        <div ref={mapEl} className={`${compact ? "h-[560px]" : "h-[calc(100vh-150px)] min-h-[560px]"} ${view === "3d" ? "cc-hide-leaflet-ui" : ""}`} style={{ background: "#0b1220" }} />
+        {view === "3d" && site && (
+          <div className="absolute inset-0 z-[600]">
+            <SiteMap3D
+              center={site.building ?? (site.parcel?.length ? centroid(site.parcel) : { lng: 65.5092, lat: 44.8488 })}
+              building={buildingRing} buildingOk={Boolean(check?.ok)}
+              buildingHeight={(site.floors ?? 5) * (site.floor_height ?? 3)}
+              parcel={site.parcel ?? null} others={others} osm={osmList}
+              onMove={(lng, lat) => site.building && update({ building: { ...site.building, lng, lat } }, false)}
+              onDrop={() => setSite((s) => { if (s) save(s); return s; })}
+              onView={(s_, w, n, e) => loadOsm(s_, w, n, e)} />
+          </div>
+        )}
+        <div className="absolute left-1/2 top-3 z-[700] flex -translate-x-1/2 rounded-lg border border-line-strong bg-bg/90 p-1 text-xs font-semibold">
+          {(["2d", "3d"] as const).map((v) => (
+            <button key={v} onClick={() => setView(v)} className={`rounded-md px-3 py-1 ${view === v ? "bg-accent/25 text-fg" : "text-muted hover:text-fg"}`}>{v.toUpperCase()}</button>
+          ))}
+        </div>
         {(osmState.note || osmState.loading) && (
           <div className="pointer-events-none absolute bottom-8 left-1/2 z-[500] -translate-x-1/2 rounded-md border border-line-strong bg-bg/90 px-3 py-1.5 text-xs text-muted">
             {osmState.loading ? tr("Загружаю контуры зданий OpenStreetMap…") : osmState.note}
@@ -433,6 +454,18 @@ export default function SiteMap({ projectId, compact = false }: { projectId?: nu
                       className="w-16 rounded border border-line-strong bg-panel2 px-2 py-1 text-right font-mono text-fg" />
                   </div>
                 </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block text-xs text-muted">{tr("Этажей")}
+                    <input type="number" min={1} max={60} value={site.floors ?? 5}
+                      onChange={(e) => update({ floors: Math.max(1, Math.min(60, Number(e.target.value) || 1)) })}
+                      className="mt-1 w-full rounded border border-line-strong bg-panel2 px-2 py-1 text-right font-mono text-fg" />
+                  </label>
+                  <label className="block text-xs text-muted">{tr("Высота этажа, м")}
+                    <input type="number" min={2.4} max={8} step={0.1} value={site.floor_height ?? 3}
+                      onChange={(e) => update({ floor_height: Math.max(2.4, Math.min(8, Number(e.target.value) || 3)) })}
+                      className="mt-1 w-full rounded border border-line-strong bg-panel2 px-2 py-1 text-right font-mono text-fg" />
+                  </label>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button className="btn justify-center px-2 text-xs" onClick={centerOnParcel} disabled={!site.parcel?.length}><Crosshair size={14} /> {tr("В центр участка")}</button>
                   <button className="btn justify-center px-2 text-xs" onClick={placeHere}><Move size={14} /> {tr("В центр экрана")}</button>

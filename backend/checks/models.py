@@ -19,6 +19,7 @@ class Organization(models.Model):
 class Profile(models.Model):
     THEMES = [("dark", "Тёмная"), ("light", "Светлая")]
     DENSITY = [("comfortable", "Комфортная"), ("compact", "Компактная")]
+    ROLES = [("gip", "ГИП"), ("engineer", "Инженер"), ("viewer", "Наблюдатель")]
 
     organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="members")
     full_name = models.CharField(max_length=200)
@@ -31,6 +32,9 @@ class Profile(models.Model):
     animations = models.BooleanField(default=True)
     is_current = models.BooleanField(default=False)  # демо-режим без входа: «текущий пользователь»
     auth_id = models.CharField(max_length=64, blank=True, db_index=True)  # id пользователя Supabase (sub)
+    role = models.CharField(max_length=20, choices=ROLES, default="engineer")
+    created_at = models.DateTimeField(default=timezone.now)
+    is_demo = models.BooleanField(default=False)  # участник из seed_demo, не реальный человек
 
     @property
     def initials(self):
@@ -54,7 +58,9 @@ class Project(models.Model):
     deadline = models.DateField(null=True, blank=True)
     folder = models.CharField(max_length=255, blank=True)  # подпапка в projects/, за которой следит watch
     is_demo = models.BooleanField(default=False)  # заполнен seed_demo, без реальных файлов
-    # Участок на карте: {"parcel": [[lng, lat], ...], "setback": м,
+    # Сопоставление столбцов расчёта: {"element": "Марка", "b": "B, мм", ...} для нестандартных выгрузок
+    calc_mapping = models.JSONField(default=dict, blank=True)
+    # Участок на карте: {"parcel": [[lng, lat], ...], "setback": м, "floors": n, "floor_height": м,
     #                    "building": {"lng": .., "lat": .., "rotation": градусы}, "drawing_id": id}
     site = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
@@ -127,6 +133,7 @@ class Check(models.Model):
 
 class Issue(models.Model):
     LEVELS = [("critical", "Критично"), ("important", "Важно"), ("medium", "Средне")]
+    STATUSES = [("open", "Открыто"), ("in_progress", "В работе"), ("fixed", "Исправлено"), ("accepted", "Принято")]
 
     check_run = models.ForeignKey(Check, on_delete=models.CASCADE, related_name="issues")
     number = models.PositiveIntegerField()
@@ -143,9 +150,56 @@ class Issue(models.Model):
     details = models.JSONField(default=dict, blank=True)
     x = models.FloatField(null=True, blank=True)
     y = models.FloatField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUSES, default="open")
+    assignee = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="assigned_issues")
 
     class Meta:
         ordering = ["number"]
+
+
+class IssueEvent(models.Model):
+    """История расхождения: смена статуса, назначение ответственного. Переживает повторные проверки."""
+    issue = models.ForeignKey(Issue, on_delete=models.CASCADE, related_name="events")
+    actor = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL)
+    kind = models.CharField(max_length=20)  # status | assign
+    value_from = models.CharField(max_length=200, blank=True)
+    value_to = models.CharField(max_length=200, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["created_at"]
+
+
+class Report(models.Model):
+    """Сформированный отчёт (файл в backend/media/reports/)."""
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="reports")
+    project = models.ForeignKey("Project", on_delete=models.CASCADE, related_name="reports")
+    drawing = models.ForeignKey("Drawing", null=True, blank=True, on_delete=models.SET_NULL)
+    created_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL)
+    fmt = models.CharField(max_length=10)  # pdf | xlsx | csv
+    lang = models.CharField(max_length=5, default="ru")
+    file = models.CharField(max_length=500)
+    issues = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class Invite(models.Model):
+    """Приглашение в бюро по email: через Supabase Admin API или ссылкой, пока Supabase не настроен."""
+    STATUSES = [("pending", "Ожидает"), ("sent", "Отправлено"), ("accepted", "Принято")]
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name="invites")
+    email = models.EmailField()
+    full_name = models.CharField(max_length=200, blank=True)
+    role = models.CharField(max_length=20, default="engineer")
+    status = models.CharField(max_length=20, choices=STATUSES, default="pending")
+    error = models.TextField(blank=True)
+    invited_by = models.ForeignKey("Profile", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]
 
 
 class Activity(models.Model):

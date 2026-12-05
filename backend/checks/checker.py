@@ -282,22 +282,85 @@ def _rows_xls(path):
             yield {h: ("" if v is None else str(v)) for h, v in zip(header, row)}
 
 
-def read_calc(path):
-    """Расчёт с колонками element,b,h,n_bars,d_bar: CSV (, ; или табуляция) или Excel (.xlsx, .xls)."""
+FIELDS = ("element", "b", "h", "n_bars", "d_bar")
+# частые названия столбцов в выгрузках ЛИРА-САПР / SCAD / Excel
+SYNONYMS = {
+    "element": ["element", "элемент", "марка", "имя", "name", "обозначение", "позиция", "поз"],
+    "b": ["b", "ширина", "b, мм", "b,мм", "b мм", "width"],
+    "h": ["h", "высота", "h, мм", "h,мм", "h мм", "height"],
+    "n_bars": ["n_bars", "n", "кол-во", "количество", "кол-во стержней", "количество стержней", "число стержней", "bars"],
+    "d_bar": ["d_bar", "d", "ø", "диаметр", "d, мм", "диаметр, мм", "diameter"],
+}
+
+
+def calc_headers(path):
+    """Заголовки и первые строки файла расчёта (для мастера сопоставления столбцов)."""
+    rows = list(_iter_rows(path, limit=6))
+    headers = list(rows[0].keys()) if rows else []
+    return headers, rows[:5]
+
+
+def auto_mapping(headers):
+    """Угадывает, какой столбец что означает; возвращает {поле: заголовок}."""
+    found = {}
+    low = {h: h.strip().lower() for h in headers if h}
+    for field, names in SYNONYMS.items():
+        for h, l in low.items():
+            if l in names and h not in found.values():
+                found[field] = h
+                break
+    return found
+
+
+def _iter_rows(path, limit=None):
     path = Path(path)
     ext = path.suffix.lower()
     rows = _rows_xlsx(path) if ext in (".xlsx", ".xlsm") else _rows_xls(path) if ext == ".xls" else _rows_csv(path)
-    items = {}
-    for r in rows:
-        r = {k.strip().lower(): (v or "").strip() for k, v in r.items() if k}
-        if not r.get("element"):
+    for i, r in enumerate(rows):
+        if limit is not None and i >= limit:
+            break
+        yield {str(k).strip(): ("" if v is None else str(v).strip()) for k, v in r.items() if k is not None}
+
+
+def _num(v):
+    return int(round(float(str(v).replace(",", ".").replace(" ", ""))))
+
+
+def calc_rows(path, mapping=None):
+    """Все строки расчёта в едином виде + ошибки по строкам. mapping: {поле: заголовок столбца}."""
+    rows = list(_iter_rows(path))
+    headers = list(rows[0].keys()) if rows else []
+    m = dict(auto_mapping(headers))
+    m.update({k: v for k, v in (mapping or {}).items() if v})
+    missing = [f for f in FIELDS if f not in m or m[f] not in headers]
+    out = []
+    for i, r in enumerate(rows, 2):  # строка 1 — заголовки
+        if missing:
+            break
+        name = r.get(m["element"], "")
+        if not name:
             continue
-        name = r["element"]
-        items[norm(name)] = dict(
-            name=name, type=kind_of(name),
-            b=int(float(r["b"])), h=int(float(r["h"])),
-            n=int(float(r["n_bars"])), d=int(float(r["d_bar"])),
-        )
+        try:
+            out.append(dict(row=i, name=name, type=kind_of(name), b=_num(r[m["b"]]), h=_num(r[m["h"]]),
+                            n=_num(r[m["n_bars"]]), d=_num(r[m["d_bar"]]), error=""))
+        except (ValueError, KeyError):
+            out.append(dict(row=i, name=name, type=kind_of(name), b=None, h=None, n=None, d=None,
+                            error="не число в одном из столбцов"))
+    return dict(headers=headers, mapping=m, missing=missing, rows=out)
+
+
+def read_calc(path, mapping=None):
+    """Расчёт: CSV (, ; или табуляция) или Excel (.xlsx, .xls). Столбцы — element,b,h,n_bars,d_bar
+    или любые другие названия по сопоставлению mapping / автоопределению."""
+    data = calc_rows(path, mapping)
+    if data["missing"]:
+        raise ValueError("в расчёте не найдены столбцы: " + ", ".join(data["missing"])
+                         + " — укажите их в разделе «Расчёты» (сопоставление столбцов)")
+    items = {}
+    for r in data["rows"]:
+        if r["error"]:
+            continue
+        items[norm(r["name"])] = dict(name=r["name"], type=r["type"], b=r["b"], h=r["h"], n=r["n"], d=r["d"])
     return items
 
 
@@ -367,13 +430,17 @@ def compare(drawing, calc, axes=None):
     return issues, stats
 
 
-def check_files(dxf_path, calc_path):
+def check_files(dxf_path, calc_path, mapping=None):
     """Чертёж читается всегда (для просмотра); сверка — только если есть расчёт."""
     drawing, geo = read_drawing(dxf_path)
     if calc_path is None:
         return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
                         labels_found=len(drawing)), geo
-    calc = read_calc(calc_path)
+    try:
+        calc = read_calc(calc_path, mapping)
+    except Exception as e:  # плохой расчёт не должен прятать чертёж
+        return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
+                        labels_found=len(drawing), calc_error=str(e)), geo
     issues, stats = compare(drawing, calc, geo["axes"])
     stats["labels_found"] = len(drawing)
     return issues, stats, geo

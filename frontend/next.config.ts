@@ -8,8 +8,10 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // загрузка больших DWG через прокси /api: по умолчанию Next обрезает тело запроса на 10 МБ
   experimental: { middlewareClientMaxBodySize: "300mb" },
+  // Локально (./run.sh) Next.js сам проксирует /api на Django. На Vercel /api уходит в сервис backend
+  // по rewrites из vercel.json ещё до Next.js, поэтому прокси здесь не нужен.
   async rewrites() {
-    return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
+    return process.env.VERCEL ? [] : [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
   },
 };
 

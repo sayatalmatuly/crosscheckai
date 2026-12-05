@@ -1,0 +1,9 @@
+# Нужен только для Vercel: версия Python и точка входа Django (WSGI).
+# Локально проект ставится из requirements.txt (./run.sh).
+[project]
+name = "crosscheck-backend"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+
+[tool.vercel]
+entrypoint = "crosscheck.wsgi:application"

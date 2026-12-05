@@ -43,7 +43,7 @@ export interface DrawingRow {
 export interface IssueRow {
   id: number; number: number; element: string; kind: string; level: Level; title: string;
   message: string; fix: string; location: string; sheet: string; drawing_value: string;
-  calc_value: string; x: number | null; y: number | null;
+  calc_value: string; x: number | null; y: number | null; status?: IssueStatus; assignee?: Person | null;
   details: { drawing?: Record<string, number>; calc?: Record<string, number> };
 }
 export interface ActivityRow {
@@ -175,3 +175,27 @@ export const RESULT: Record<Result, { label: string; tone: Tone }> = {
 export const PHASE = { work: "В работе", review: "На проверке", done: "Завершён" } as const;
 export type Tone = "ok" | "warn" | "crit" | "accent" | "muted";
 
+
+/** Скачать файл с API (с токеном) и сохранить под именем. */
+export async function downloadFile(url: string, name: string) {
+  const r = await apiFetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const blob = await r.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export interface Person { id: number; name: string; initials: string }
+export type IssueStatus = "open" | "in_progress" | "fixed" | "accepted";
+export const ISSUE_STATUS: Record<IssueStatus, { label: string; tone: Tone }> = {
+  open: { label: "Открыто", tone: "crit" },
+  in_progress: { label: "В работе", tone: "warn" },
+  fixed: { label: "Исправлено", tone: "accent" },
+  accepted: { label: "Принято", tone: "ok" },
+};
+export const ROLE: Record<string, string> = { gip: "ГИП", engineer: "Инженер", viewer: "Наблюдатель" };

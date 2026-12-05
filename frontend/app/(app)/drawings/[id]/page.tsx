@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { AlertTriangle, ChevronLeft, ChevronRight, CircleCheck, Clock, ExternalLink, FileText } from "lucide-react";
-import { apiFetch, fmtPct, fmtTime, LEVEL, RESULT, usePoll, withToken, type Geometry, type IssueRow, type Result } from "@/lib/api";
+import { apiFetch, ISSUE_STATUS, fmtPct, fmtTime, LEVEL, RESULT, usePoll, withToken, type Geometry, type IssueRow, type Result } from "@/lib/api";
 import { PlanViewer } from "@/components/PlanViewer";
+import { IssueWorkflow } from "@/components/IssueWorkflow";
 import dynamic from "next/dynamic";
 
 const PdfPages = dynamic(() => import("@/components/PdfPages"), { ssr: false });
@@ -129,7 +130,8 @@ export default function DrawingPage() {
   const router = useRouter();
   const search = useSearchParams();
   const checkId = search.get("check");
-  const { data, error } = usePoll<DrawingDetail>(`/api/drawings/${id}${checkId ? `?check=${checkId}` : ""}`, 3000);
+  const { data, error, reload } = usePoll<DrawingDetail>(`/api/drawings/${id}${checkId ? `?check=${checkId}` : ""}`, 3000);
+  const wantIssue = Number(search.get("issue")) || null;
   const [tab, setTab] = useState<"all" | "remarks" | "history">("all");
   const [view, setView] = useState<"2d" | "3d">("2d");
   const { geo, err: geoErr } = useGeometry(id, data?.geometry_version, Boolean(data?.has_geometry));
@@ -137,6 +139,7 @@ export default function DrawingPage() {
 
   useEffect(() => {
     if (!data) return;
+    if (wantIssue && selected === null && data.issues.some((i) => i.number === wantIssue)) { setSelected(wantIssue); return; }
     if (!data.issues.some((i) => i.number === selected)) setSelected(data.issues[0]?.number ?? null);
   }, [data, selected]);
 
@@ -249,6 +252,8 @@ export default function DrawingPage() {
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13px] font-semibold leading-tight">{trServer(i.title)}</span>
                   <span className="mt-0.5 block text-[11px] text-muted">{i.element} · {trServer(i.location) || tr("нет на чертеже")} · {i.sheet}</span>
+                  {i.status && i.status !== "open" && <span className="mt-0.5 block text-[11px] font-semibold text-accent2">{tr(ISSUE_STATUS[i.status].label)}{i.assignee && ` · ${i.assignee.name}`}</span>}
+                  {i.status === "open" && i.assignee && <span className="mt-0.5 block text-[11px] text-muted">→ {i.assignee.name}</span>}
                 </span>
                 <Badge tone={LEVEL[i.level].tone}>{tr(LEVEL[i.level].label)}</Badge>
               </button>
@@ -284,6 +289,7 @@ export default function DrawingPage() {
                 <div className="text-xs text-muted">{tr("Что исправить")}</div>
                 <div className="mt-1 font-semibold">{trServer(sel.fix)}</div>
               </div>
+              {!checkId && <IssueWorkflow issue={sel} onChanged={reload} />}
               <div className="mt-3 flex-1 rounded-xl border border-line bg-panel2 p-3">
                 <div className="mb-1 text-sm font-medium">{tr("Фрагмент")}</div>
                 <SectionSketch issue={sel} />

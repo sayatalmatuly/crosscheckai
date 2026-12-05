@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(u ? { id: u.id, email: u.email ?? "", name: (u.user_metadata?.full_name as string) || (u.email ?? "").split("@")[0] } : null);
       setStatus(u ? "in" : "out");
     };
+    try { localStorage.removeItem(DEMO_KEY); } catch {} // демо-вход больше не нужен, когда подключён Supabase
     supabase.auth.getSession().then(({ data }) => apply(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => apply(session));
     return () => sub.subscription.unsubscribe();

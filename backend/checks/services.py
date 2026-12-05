@@ -162,13 +162,18 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
         try:
             if Path(dxf_path).stat().st_size > MAX_DXF_MB * 1024 * 1024:
                 raise ValueError(f"файл больше {MAX_DXF_MB} МБ — слишком большой для просмотра")
-            issues, stats, geo = checker.check_files(dxf_path, calc_path)
+            issues, stats, geo = checker.check_files(dxf_path, calc_path, drawing.project.calc_mapping)
             if calc_path is None:
                 note = "Чертёж открыт без сверки: в папке проекта нет расчёта (calc.csv, calc.xlsx или calc.xls)"
+            elif stats.get("calc_error"):
+                note = f"Расчёт не прочитан: {stats['calc_error']}"
             elif not stats.get("labels_found"):
                 note = "На чертеже не найдено подписей элементов вида «К-3 400x400 4Ø20» — сверять нечего"
         except Exception as e:  # файл мог быть сохранён наполовину — повторим при следующем изменении
             error = f"не удалось прочитать чертёж: {e}"
+
+    prev = drawing.latest_check()
+    carry = {(i.element, i.kind): i for i in prev.issues.all()} if prev else {}
 
     with transaction.atomic():
         if geo is not None:
@@ -180,12 +185,19 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
             elements_total=stats.get("elements_total", 0), elements_ok=stats.get("elements_ok", 0),
             issues_total=stats.get("issues_total", 0), issues_critical=stats.get("issues_critical", 0),
         )
-        Issue.objects.bulk_create([
+        created = Issue.objects.bulk_create([
             Issue(check_run=check, number=n, sheet=drawing.sheet,
+                  status=carry[(i["element"], i["kind"])].status if (i["element"], i["kind"]) in carry else "open",
+                  assignee=carry[(i["element"], i["kind"])].assignee if (i["element"], i["kind"]) in carry else None,
                   **{k: i[k] for k in ("element", "kind", "level", "title", "message", "fix", "location",
                                        "drawing_value", "calc_value", "details", "x", "y")})
             for n, i in enumerate(issues, 1)
         ])
+        # история расхождения тянется за ним из проверки в проверку
+        for new in created:
+            old = carry.get((new.element, new.kind))
+            if old:
+                old.events.update(issue=new)
         org = drawing.project.organization
         if reason:
             Activity.objects.create(organization=org, actor=profile, action=reason,
@@ -428,3 +440,37 @@ def site_drawing(project):
     qs = project.drawings.exclude(geometry={})
     d = qs.filter(id=did).first() if did else None
     return d or qs.filter(section="КЖ").order_by("id").first() or qs.order_by("id").first()
+
+
+# ---------------------------------------------------------------- расчёты
+
+def calc_info(project, latest=None):
+    """Файл расчёта проекта: формат, число элементов, ошибки, привязанные чертежи."""
+    if not project.folder:
+        return dict(file=None)
+    calc = find_calc(settings.PROJECTS_DIR / project.folder)
+    if not calc:
+        return dict(file=None)
+    try:
+        data = checker.calc_rows(calc, project.calc_mapping)
+        err = ("не найдены столбцы: " + ", ".join(data["missing"])) if data["missing"] else ""
+    except Exception as e:
+        data, err = dict(rows=[], headers=[], mapping={}, missing=list(checker.FIELDS)), f"файл не читается: {e}"
+    rows = data["rows"]
+    st = calc.stat()
+    return dict(file=calc.name, fmt=calc.suffix.lower().lstrip("."), size=st.st_size,
+                updated_at=timezone.datetime.fromtimestamp(st.st_mtime, tz=timezone.get_current_timezone()),
+                elements=sum(1 for r in rows if not r["error"]), bad_rows=sum(1 for r in rows if r["error"]),
+                columns=sum(1 for r in rows if r["type"] == "column" and not r["error"]),
+                beams=sum(1 for r in rows if r["type"] == "beam" and not r["error"]),
+                error=err, custom_mapping=bool(project.calc_mapping))
+
+
+def recheck_project(project):
+    """Перепроверить все чертежи проекта (например, после смены сопоставления столбцов)."""
+    for d in project.drawings.filter(kind="dxf"):
+        d.calc_mtime = -1
+        d.save(update_fields=["calc_mtime"])
+    if project.folder:
+        return scan_project(project, settings.PROJECTS_DIR / project.folder, find_oda())
+    return []

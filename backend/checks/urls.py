@@ -19,4 +19,13 @@ urlpatterns = [
     path("map", views.site_map),
     path("projects/<int:pk>/site", views.project_site),
     path("osm/buildings", views.osm_buildings),
+    path("issues/<int:pk>", views.issue_detail),
+    path("team", views.team),
+    path("team/invite", views.team_invite),
+    path("team/<int:pk>", views.team_member),
+    path("calcs", views.calcs),
+    path("calcs/<int:pk>", views.calc_detail),
+    path("reports", views.reports_list),
+    path("reports/preview", views.report_preview),
+    path("reports/<int:pk>/file", views.report_file),
 ]

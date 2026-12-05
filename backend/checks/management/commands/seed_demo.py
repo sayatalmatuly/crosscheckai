@@ -74,10 +74,10 @@ TEMPLATES = {
     ],
 }
 
-TEAM = [("Арсен Абдирасил", "Инженер-проектировщик", "arsen@crosscheck.kz", "+7 707 123 45 67", True),
-        ("Тимур Иманов", "ГИП", "", "", False),
-        ("Марат Сарсенов", "Инженер ОВ", "", "", False),
-        ("Данияр Кудебаев", "Инженер-конструктор", "", "", False)]
+TEAM = [("Арсен Абдирасил", "Инженер-проектировщик", "arsen@crosscheck.kz", "+7 707 123 45 67", True, "engineer"),
+        ("Тимур Иманов", "ГИП", "", "", False, "gip"),
+        ("Марат Сарсенов", "Инженер ОВ", "", "", False, "engineer"),
+        ("Данияр Кудебаев", "Инженер-конструктор", "", "", False, "engineer")]
 
 
 def site_for(lat, lng):
@@ -107,7 +107,7 @@ class Command(BaseCommand):
             org = Organization.objects.create(name="Проектное бюро «UrbanAxis»",
                                               specialization="Проектирование · BIM · Конструкции")
             team = [Profile.objects.create(organization=org, full_name=n, position=p, email=e, phone=ph,
-                                           is_current=cur) for n, p, e, ph, cur in TEAM]
+                                           is_current=cur, role=role, is_demo=True) for n, p, e, ph, cur, role in TEAM]
             geometry = self.template_geometry()
             now = timezone.now()
             today = timezone.localdate()

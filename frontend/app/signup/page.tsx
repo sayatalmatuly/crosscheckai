@@ -1,16 +1,17 @@
 "use client";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { AuthCard, Field } from "@/components/AuthCard";
 import { useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
 
-export default function SignUp() {
+function SignUp() {
   const { signUp, status } = useAuth();
   const t = useT();
   const router = useRouter();
-  const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const invited = useSearchParams().get("email") ?? "";  // ссылка-приглашение из раздела «Команда»
+  const [form, setForm] = useState({ name: "", email: invited, password: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [sent, setSent] = useState(false);
@@ -40,4 +41,8 @@ export default function SignUp() {
       )}
     </AuthCard>
   );
+}
+
+export default function Page() {
+  return <Suspense fallback={null}><SignUp /></Suspense>;
 }

@@ -94,3 +94,6 @@ body {
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* в 3D-режиме карты участков кнопки и подписи Leaflet не должны просвечивать поверх MapLibre */
+.cc-hide-leaflet-ui .leaflet-control-container { display: none; }

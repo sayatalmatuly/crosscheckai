@@ -71,7 +71,7 @@ def _tile_buildings(ty, tx):
         if tags.get("addr:housenumber"):
             name = f"{name} {tags['addr:housenumber']}".strip()
         out.append(dict(id=el["id"], name=name, kind=tags.get("building", "yes"),
-                        levels=tags.get("building:levels"),
+                        levels=tags.get("building:levels"), height=tags.get("height"),
                         coords=[[round(p["lon"], 7), round(p["lat"], 7)] for p in geom]))
     path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
     return out

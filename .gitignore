@@ -30,3 +30,6 @@ backend/cache/
 .env.*
 !.env.example
 !.env.local.example
+backend/media/
+backend/staticfiles/
+.vercel/
