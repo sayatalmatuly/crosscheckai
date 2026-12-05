@@ -21,23 +21,35 @@ interface DrawingDetail {
   issues: IssueRow[];
   history: { id: number; created_at: string; version: string; issues: number; critical: number; compliance: number | null; result: Result }[];
   geometry_version: string; has_geometry: boolean; kind: "dxf" | "pdf"; file_url: string;
+  /** листы-чертежи векторного PDF (номер страницы и название) */
+  sheets?: { page: number; title: string; truncated?: boolean }[];
   meta: { space?: string; units?: number; truncated?: boolean; source?: string };
 }
 
-/** Геометрия грузится отдельно (может весить мегабайты) и только когда меняется версия чертежа. */
-function useGeometry(id: string, version: string | undefined, enabled: boolean) {
+/** Геометрия грузится отдельно (может весить мегабайты) и только когда меняется версия чертежа;
+ *  у PDF — по одному листу. Версия в адресе — чтобы браузер не показал старый кэш. */
+function useGeometry(id: string, version: string | undefined, enabled: boolean, sheet: number | null) {
   const [geo, setGeo] = useState<Geometry | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     if (!enabled || !version) return;
     let alive = true;
-    apiFetch(`/api/drawings/${id}/geometry`)
+    setGeo(null);
+    const q = new URLSearchParams({ v: version });
+    if (sheet !== null) q.set("sheet", String(sheet));
+    apiFetch(`/api/drawings/${id}/geometry?${q}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((g) => { if (alive) { setGeo(g); setErr(null); } })
       .catch((e) => { if (alive) setErr(String(e.message || e)); });
     return () => { alive = false; };
-  }, [id, version, enabled]);
+  }, [id, version, enabled, sheet]);
   return { geo, err };
+}
+
+/** С чем сравнивали: расчёт, построение, СПДС… (у демо-примеров — «Требуется»). */
+function basisLabel(i: IssueRow) {
+  if (i.details?.basis) return tr(i.details.basis);
+  return i.details?.illustrative ? tr("Требуется") : tr("В расчёте");
 }
 
 function plural(n: number) {
@@ -114,7 +126,8 @@ function PdfView({ data }: { data: DrawingDetail }) {
         <FileText size={22} className="text-accent2" />
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-lg font-bold">{data.drawing.name}</h1>
-          <div className="text-sm text-muted">{tr("PDF показывается как документ: автоматическая сверка работает с DWG/DXF.")}</div>
+          <div className="text-sm text-muted">{data.check?.note ? trServer(data.check.note)
+            : tr("PDF ещё не прочитан: план и проверка появятся после обработки файла.")}</div>
         </div>
         <a href={src} target="_blank" rel="noreferrer" className="btn"><ExternalLink size={15} /> {tr("Открыть отдельно")}</a>
       </section>
@@ -133,19 +146,37 @@ export default function DrawingPage() {
   const { data, error, reload } = usePoll<DrawingDetail>(`/api/drawings/${id}${checkId ? `?check=${checkId}` : ""}`, 3000);
   const wantIssue = Number(search.get("issue")) || null;
   const [tab, setTab] = useState<"all" | "remarks" | "history">("all");
-  const [view, setView] = useState<"2d" | "3d">("2d");
-  const { geo, err: geoErr } = useGeometry(id, data?.geometry_version, Boolean(data?.has_geometry));
-  const [selected, setSelected] = useState<number | null>(null);
+  const [view, setView] = useState<"2d" | "3d" | "pdf">("2d");
+  const [selected, setSelectedRaw] = useState<number | null>(null);
+  const [focus, setFocus] = useState(false); // выбор человеком — план приближается к расхождению
+  const setSelected = (n: number | null) => setSelectedRaw(n);
+  const pick = (n: number) => { setFocus(true); setSelectedRaw(n); };
+  const [sheetIdx, setSheetIdx] = useState(0);
+  const sheets = data?.sheets ?? [];
+  const isPdf = data?.kind === "pdf";
+  const { geo, err: geoErr } = useGeometry(id, data?.geometry_version, Boolean(data?.has_geometry), isPdf ? sheetIdx : null);
+
+  // расхождение на другом листе PDF — переключаемся на его лист
+  useEffect(() => {
+    const it = data?.issues.find((i) => i.number === selected);
+    const page = it?.details?.sheet;
+    if (!page || !sheets.length) return;
+    const k = sheets.findIndex((sh) => sh.page === page);
+    if (k >= 0 && k !== sheetIdx) setSheetIdx(k);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, data?.geometry_version]);
 
   useEffect(() => {
     if (!data) return;
-    if (wantIssue && selected === null && data.issues.some((i) => i.number === wantIssue)) { setSelected(wantIssue); return; }
+    if (wantIssue && selected === null && data.issues.some((i) => i.number === wantIssue)) { setFocus(true); setSelected(wantIssue); return; }
     if (!data.issues.some((i) => i.number === selected)) setSelected(data.issues[0]?.number ?? null);
   }, [data, selected]);
 
   if (!data) return <><Offline message={error} /><Loading /></>;
-  if (data.kind === "pdf") return <PdfView data={data} />;
+  if (data.kind === "pdf" && !data.has_geometry) return <PdfView data={data} />;
   const { drawing, project, check, issues } = data;
+  const page = sheets[sheetIdx]?.page;
+  const onSheet = isPdf ? issues.filter((i) => i.details?.sheet === page) : issues;
   const remarks = issues.filter((i) => i.level !== "critical");
   const list = tab === "remarks" ? remarks : issues;
   const sel = issues.find((i) => i.number === selected) ?? null;
@@ -191,12 +222,13 @@ export default function DrawingPage() {
         <section className={`card flex items-center gap-4 p-4 ${check?.critical ? "card-glow" : ""}`}>
           {check?.error || check?.note ? <AlertTriangle className="text-warn" size={30} /> : <CircleCheck className={issues.length ? "text-accent2" : "text-ok"} size={30} />}
           <div className="flex-1">
-            <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : check.note ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
+            <div className="font-bold">{!check ? tr("Проверки ещё не было") : check.error ? tr("Ошибка чтения файла") : check.note && !issues.length ? tr("Чертёж открыт без сверки") : tr("Проверка завершена")}</div>
             <div className="text-sm text-muted">
-              {check?.error ? trServer(check.error) : check?.note ? trServer(check.note) : check ? (issues.length
+              {check?.error ? trServer(check.error) : check?.note && !issues.length ? trServer(check.note) : check ? (issues.length
                 ? <>{tr("Обнаружено")} <span className="rounded bg-accent px-1.5 font-bold text-white">{issues.length}</span> {plural(issues.length)}</>
                 : tr("Расхождений с расчётом нет")) : tr("Сохраните чертёж в папку проекта")}
             </div>
+            {check?.note && issues.length > 0 && <div className="mt-0.5 text-xs text-muted">{trServer(check.note)}</div>}
           </div>
           <Ring value={check?.compliance ?? 0} size={72} label={fmtPct(check?.compliance)} sub={tr(tr("Соответствие"))} />
         </section>
@@ -205,13 +237,27 @@ export default function DrawingPage() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_290px_290px] 2xl:grid-cols-[minmax(0,1fr)_330px_320px]">
         <section className="card flex min-h-[560px] flex-col p-3">
           <div className="mb-3 flex items-center gap-2">
-            <div className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-panel2 px-3 py-2 text-sm">
-              <FileText size={16} className="text-muted" /> {drawing.name}
-            </div>
+            {isPdf && sheets.length > 0 ? (
+              <label className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-line bg-panel2 px-3 py-1.5 text-sm">
+                <FileText size={16} className="shrink-0 text-muted" />
+                <select className="min-w-0 flex-1 truncate bg-transparent py-0.5 outline-none" value={sheetIdx}
+                  onChange={(e) => { setSheetIdx(Number(e.target.value)); setView("2d"); }} aria-label={tr("Лист")}>
+                  {sheets.map((sh, k) => {
+                    const n = issues.filter((i) => i.details?.sheet === sh.page).length;
+                    return <option key={sh.page} value={k} className="bg-bg">
+                      {tr("Стр.")} {sh.page}{sh.title ? ` · ${sh.title}` : ""}{n ? ` · ${n} ⚠` : ""}</option>;
+                  })}
+                </select>
+              </label>
+            ) : (
+              <div className="flex flex-1 items-center gap-2 rounded-xl border border-line bg-panel2 px-3 py-2 text-sm">
+                <FileText size={16} className="text-muted" /> {drawing.name}
+              </div>
+            )}
             <div className="flex rounded-xl border border-line bg-panel2 p-1 text-sm">
-              {(["2d", "3d"] as const).map((v) => (
-                <button key={v} onClick={() => setView(v)}
-                  className={`rounded-lg px-3 py-1 ${view === v ? "bg-accent/25 text-fg" : "text-muted hover:text-fg"}`}>{v.toUpperCase()}</button>
+              {(isPdf ? (["2d", "pdf"] as const) : (["2d", "3d"] as const)).map((v) => (
+                <button key={v} onClick={() => setView(v)} title={v === "pdf" ? tr("Исходный PDF") : undefined}
+                  className={`rounded-lg px-3 py-1 ${view === v ? "bg-accent/25 text-fg" : "text-muted hover:text-fg"}`}>{v === "pdf" ? "PDF" : v.toUpperCase()}</button>
               ))}
             </div>
             <span className="rounded-xl border border-line bg-panel2 px-3 py-2 text-sm">{check?.version ?? drawing.version}</span>
@@ -223,10 +269,11 @@ export default function DrawingPage() {
                 <div className="font-semibold text-fg">{check?.error ? tr("Чертёж не удалось прочитать") : tr("Чертёж ещё не прочитан")}</div>
                 <div className="max-w-md">{check?.error || tr("Проверка запустится автоматически после сохранения файла.")}</div>
               </div>
-            ) : !geo ? <Loading label={geoErr ? tr("Не удалось загрузить чертёж: {e}", { e: geoErr }) : tr("Загружаю чертёж…")} />
+            ) : view === "pdf" ? <div className="h-full min-h-[460px] overflow-hidden rounded-xl border border-line"><PdfPages url={data.file_url} /></div>
+              : !geo ? <Loading label={geoErr ? tr("Не удалось загрузить чертёж: {e}", { e: geoErr }) : tr("Загружаю чертёж…")} />
               : view === "2d"
-              ? <PlanViewer geometry={geo} issues={issues} selected={selected} onSelect={setSelected} />
-              : <Viewer3D geometry={geo} issues={issues} selected={selected} onSelect={setSelected} />}
+              ? <PlanViewer geometry={geo} issues={onSheet} selected={selected} onSelect={pick} focus={focus} />
+              : <Viewer3D geometry={geo} issues={issues} selected={selected} onSelect={pick} />}
           </div>
         </section>
 
@@ -247,7 +294,7 @@ export default function DrawingPage() {
                 <div className="mt-1 text-xs text-muted">{fmtTime(h.created_at)} {tr("· расхождений")} {h.issues} · {fmtPct(h.compliance)}</div>
               </Link>
             )) : list.map((i) => (
-              <button key={i.number} onClick={() => setSelected(i.number)}
+              <button key={i.number} onClick={() => pick(i.number)}
                 className={`flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition ${i.number === selected
                   ? (i.level === "critical" ? "border-crit/50 bg-crit/10" : "border-accent/50 bg-accent/10") : "border-line bg-panel2 hover:border-line-strong"}`}>
                 <span className={`h-2.5 w-2.5 shrink-0 rounded-full ring-4 ${i.level === "critical" ? "bg-crit ring-crit/20" : "bg-accent ring-accent/20"}`} />
@@ -286,19 +333,27 @@ export default function DrawingPage() {
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div className="rounded-lg border border-line p-2"><div className="text-muted">{tr("На чертеже")}</div>
                     <div className="mt-2 flex items-center gap-2 text-sm"><Hatch id="h1" />{sel.drawing_value}</div></div>
-                  <div className="rounded-lg border border-line p-2"><div className="text-muted">{sel.details?.illustrative ? tr("Требуется") : tr("В расчёте")}</div>
+                  <div className="rounded-lg border border-line p-2"><div className="text-muted">{basisLabel(sel)}</div>
                     <div className="mt-2 flex items-center gap-2 text-sm"><Hatch id="h2" />{sel.calc_value}</div></div>
                 </div>
               </div>
+              {sel.message && (
+                <div className="mt-3 rounded-xl border border-line bg-panel2 p-3 text-sm">
+                  <div className="text-xs text-muted">{tr("Почему это ошибка")}</div>
+                  <div className="mt-1">{trServer(sel.message)}</div>
+                </div>
+              )}
               <div className="mt-3 rounded-xl border border-accent/30 bg-accent/10 p-3 text-sm">
                 <div className="text-xs text-muted">{tr("Что исправить")}</div>
                 <div className="mt-1 font-semibold">{trServer(sel.fix)}</div>
               </div>
               {!checkId && <IssueWorkflow issue={sel} onChanged={reload} />}
-              <div className="mt-3 flex-1 rounded-xl border border-line bg-panel2 p-3">
-                <div className="mb-1 text-sm font-medium">{tr("Фрагмент")}</div>
-                <SectionSketch issue={sel} />
-              </div>
+              {Boolean(sel.details?.drawing?.b || sel.details?.calc?.b) && (
+                <div className="mt-3 flex-1 rounded-xl border border-line bg-panel2 p-3">
+                  <div className="mb-1 text-sm font-medium">{tr("Фрагмент")}</div>
+                  <SectionSketch issue={sel} />
+                </div>
+              )}
             </>
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 text-center text-sm text-muted">

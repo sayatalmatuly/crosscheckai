@@ -9,3 +9,4 @@ python-dotenv>=1.0
 dj-database-url>=2.1
 psycopg[binary]>=3.1
 reportlab>=4.0,<4.3  # 4.3+ требует Python 3.10
+pymupdf>=1.24,<1.27  # векторный PDF → план и проверка (≈50 МБ, укладывается в лимит функции Vercel)

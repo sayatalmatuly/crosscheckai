@@ -144,7 +144,7 @@ def dashboard(request):
     today = timezone.localdate()
     projects = [S.project_summary(p, latest, today) for p in org.projects.all()]
     active = [p for p in projects if p["phase"] != "done"]
-    drawings = list(Drawing.objects.filter(project__organization=org).select_related("project"))
+    drawings = list(Drawing.objects.filter(project__organization=org).select_related("project").defer("geometry"))
 
     checked = [d for d in drawings if d.id in latest]
     ok = sum(latest[d.id].elements_ok for d in checked)
@@ -211,7 +211,7 @@ def engineer(request):
         current = dict(current, steps=steps)
 
     recent = (Check.objects.filter(drawing__project__organization=org)
-              .select_related("drawing", "drawing__project").order_by("-created_at"))
+              .select_related("drawing", "drawing__project").defer("drawing__geometry").order_by("-created_at"))
     seen, recent_rows = set(), []
     for c in recent:
         if c.drawing_id in seen:
@@ -282,7 +282,7 @@ def project_detail(request, pk):
         S.delete_project(p, me)
         return Response(status=status.HTTP_204_NO_CONTENT)
     latest = S.latest_checks(org)
-    drawings = [S.drawing_summary(d, latest.get(d.id)) for d in p.drawings.select_related("project")]
+    drawings = [S.drawing_summary(d, latest.get(d.id)) for d in p.drawings.select_related("project").defer("geometry")]
     calc = S.find_calc(S.local_project_dir(p)) if p.folder else None
     return Response(dict(project=dict(S.project_summary(p, latest), can_delete=S.can_delete_project(p, me)), drawings=drawings,
                          calc=calc.name if calc else None, activity=activity_rows(org, 8, p)))
@@ -327,7 +327,7 @@ def project_upload(request, pk):
 def drawings(request):
     org = S.current_org()
     latest = S.latest_checks(org)
-    qs = Drawing.objects.filter(project__organization=org).select_related("project")
+    qs = Drawing.objects.filter(project__organization=org).select_related("project").defer("geometry")
     if request.GET.get("q"):
         q = request.GET["q"]
         qs = qs.filter(Q(name__icontains=q) | Q(project__name__icontains=q))
@@ -339,7 +339,10 @@ def drawings(request):
 @api_view(["GET"])
 def drawing_detail(request, pk):
     org = S.current_org()
-    d = get_object_or_404(Drawing.objects.select_related("project"), pk=pk, project__organization=org)
+    d = get_object_or_404(Drawing.objects.select_related("project").defer("geometry"), pk=pk, project__organization=org)
+    # из геометрии (это могут быть мегабайты) берём только служебные поля — страница опрашивается часто
+    g = Drawing.objects.filter(pk=d.pk).values(
+        "geometry__space", "geometry__units", "geometry__truncated", "geometry__sheet_list", "geometry__bounds").first() or {}
     history = list(d.checks.all()[:30])
     check = None
     if request.GET.get("check"):
@@ -357,11 +360,12 @@ def drawing_detail(request, pk):
         history=[dict(id=c.id, created_at=c.created_at, version=c.version, issues=c.issues_total,
                       critical=c.issues_critical, compliance=c.compliance if c.elements_total else None,
                       result=c.result) for c in history],
-        geometry_version=f"{d.file_mtime}-{check.id if check else 0}-{len(d.geometry or {})}",
-        has_geometry=bool(d.geometry and (d.geometry.get("lines") or d.geometry.get("polys") or d.geometry.get("circles"))),
+        geometry_version=f"{d.file_mtime}-{check.id if check else 0}",
+        has_geometry=bool(g.get("geometry__bounds")),
+        sheets=g.get("geometry__sheet_list") or [],
         kind=d.kind, file_url=f"/api/drawings/{d.id}/file",
-        meta=dict(space=(d.geometry or {}).get("space"), units=(d.geometry or {}).get("units"),
-                  truncated=(d.geometry or {}).get("truncated", False), source=d.source),
+        meta=dict(space=g.get("geometry__space"), units=g.get("geometry__units"),
+                  truncated=bool(g.get("geometry__truncated")), source=d.source),
     ))
 
 
@@ -369,8 +373,17 @@ def drawing_detail(request, pk):
 def drawing_geometry(request, pk):
     """Геометрия чертежа отдельно от данных проверки: её много, и опрашивать её раз в 3 секунды незачем."""
     org = S.current_org()
-    d = get_object_or_404(Drawing, pk=pk, project__organization=org)
-    resp = Response(d.geometry or {})
+    d = get_object_or_404(Drawing.objects.defer("geometry"), pk=pk, project__organization=org)
+    if d.kind == "pdf":
+        # PDF: один лист за запрос — весь альбом может быть больше лимита ответа (4,5 МБ на Vercel)
+        try:
+            n = max(0, int(request.GET.get("sheet", 0)))
+        except ValueError:
+            n = 0
+        row = Drawing.objects.filter(pk=d.pk).values(f"geometry__sheets__{n}").first() or {}
+        resp = Response(row.get(f"geometry__sheets__{n}") or {})
+    else:
+        resp = Response(Drawing.objects.filter(pk=d.pk).values_list("geometry", flat=True).first() or {})
     resp["Cache-Control"] = "private, max-age=300"
     return resp
 

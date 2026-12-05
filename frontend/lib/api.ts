@@ -46,7 +46,9 @@ export interface IssueRow {
   id: number; number: number; element: string; kind: string; level: Level; title: string;
   message: string; fix: string; location: string; sheet: string; drawing_value: string;
   calc_value: string; x: number | null; y: number | null; status?: IssueStatus; assignee?: Person | null;
-  details: { drawing?: Record<string, number>; calc?: Record<string, number>; illustrative?: boolean };
+  details: { drawing?: Record<string, number>; calc?: Record<string, number>; illustrative?: boolean;
+    /** лист PDF (номер страницы), на котором расхождение */ sheet?: number;
+    /** с чем сравнивали, если не с расчётом: «По построению», «По СПДС»… */ basis?: string };
 }
 export interface ActivityRow {
   id: number; actor: string; initials: string; action: string; target: string;
@@ -65,9 +67,10 @@ export interface Geometry {
   lines: [number, number, number, number, string][];
   polys: { points: [number, number][]; closed: boolean; layer: string }[];
   circles: [number, number, number, string][];
-  texts: [number, number, number, string, string][];
+  /** x, y, высота, текст, слой и (необязательно) поворот в градусах против часовой */
+  texts: ([number, number, number, string, string] | [number, number, number, string, string, number])[];
   bounds: [number, number, number, number];
-  truncated?: boolean; space?: string; units?: number;
+  truncated?: boolean; space?: string; units?: number; page?: number; title?: string;
   axes?: { x: [string, number][]; y: [string, number][] };
 }
 

@@ -100,23 +100,26 @@ def _axes(msp, xs, ys, spec):
             _text(msp, Y_NAMES[j], x0, y, 450, "ОСИ")
 
 
-def _dims(msp, xs, ys):
-    """Размерные цепочки: шаги осей и общий размер (снизу и слева)."""
-    def chain(points, fixed, horizontal):
-        for a, b in zip(points, points[1:]):
+def _dims(msp, xs, ys, wrong=None):
+    """Размерные цепочки: шаги осей и общий размер (снизу и слева).
+    wrong: {("x"|"y", номер шага): число} — подпись размера намеренно не совпадает с построением (для демо)."""
+    wrong = wrong or {}
+
+    def chain(points, fixed, horizontal, key=None):
+        for k, (a, b) in enumerate(zip(points, points[1:])):
             p0, p1 = ((a, fixed), (b, fixed)) if horizontal else ((fixed, a), (fixed, b))
             msp.add_line(p0, p1, dxfattribs={"layer": "РАЗМЕРЫ"})
             for p in (p0, p1):  # засечки
                 msp.add_line((p[0] - 150, p[1] - 150), (p[0] + 150, p[1] + 150), dxfattribs={"layer": "РАЗМЕРЫ"})
-            label = f"{int(round(b - a)):,}".replace(",", " ")
+            label = f"{int(wrong.get((key, k), round(b - a))):,}".replace(",", " ")
             if horizontal:
                 _text(msp, label, (a + b) / 2, fixed + 250, 300, "РАЗМЕРЫ", TextEntityAlignment.BOTTOM_CENTER)
             else:
                 msp.add_text(label, height=300, rotation=90, dxfattribs={"layer": "РАЗМЕРЫ"}).set_placement(
                     (fixed - 250, (a + b) / 2), align=TextEntityAlignment.BOTTOM_CENTER)
-    chain(xs, -4600, True)
+    chain(xs, -4600, True, "x")
     chain([xs[0], xs[-1]], -5600, True)
-    chain(ys, -4600, False)
+    chain(ys, -4600, False, "y")
     chain([ys[0], ys[-1]], -5600, False)
 
 
@@ -142,15 +145,16 @@ def _frame(msp, xs, ys, title, sheet, project, stage="Р"):
 
 # ---------------------------------------------------------------- КЖ: план колонн и балок
 
-def write_kzh(spec, path, errors=None, extras=(), sheet="КЖ-1"):
-    """errors: {имя: (b, h, n, d) | None — элемент не нанесён}; extras: [(имя, x, y, b, h, n, d)] — лишние на чертеже."""
+def write_kzh(spec, path, errors=None, extras=(), sheet="КЖ-1", dim_errors=None):
+    """errors: {имя: (b, h, n, d) | None — элемент не нанесён}; extras: [(имя, x, y, b, h, n, d)] — лишние на чертеже;
+    dim_errors: {("x"|"y", шаг): число} — неверно подписанные размеры."""
     errors = errors or {}
     doc = _doc()
     msp = doc.modelspace()
     xs, ys = grid(spec)
     W, H = xs[-1], ys[-1]
     _axes(msp, xs, ys, spec)
-    _dims(msp, xs, ys)
+    _dims(msp, xs, ys, dim_errors)
     o = 300
     msp.add_lwpolyline([(-o, -o), (W + o, -o), (W + o, H + o), (-o, H + o)], close=True, dxfattribs={"layer": "ПЛИТА"})
 
@@ -194,6 +198,75 @@ def write_kzh(spec, path, errors=None, extras=(), sheet="КЖ-1"):
     _frame(msp, xs, ys, spec["kzh_title"], sheet, spec["name"])
     doc.saveas(path)
     return path
+
+
+def write_kzh_pdf(spec, path, errors=None, extras=(), dim_errors=None, sheet="КЖ-1"):
+    """Тот же лист КЖ, выпущенный в PDF (векторный, масштаб 1:100) — как PDF из AutoCAD."""
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        dxf = write_kzh(spec, Path(tmp) / "kzh.dxf", errors, extras, sheet, dim_errors)
+        dxf_to_pdf(dxf, path)
+    return path
+
+
+def dxf_to_pdf(dxf_path, pdf_path, scale=100):
+    """Простой векторный вывод DXF в PDF (линии, полилинии, окружности, дуги, тексты) шрифтом DejaVu."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    font = Path(__file__).resolve().parent / "fonts" / "DejaVuSans.ttf"
+    if "CCDemo" not in pdfmetrics.getRegisteredFontNames():
+        pdfmetrics.registerFont(TTFont("CCDemo", str(font)))
+    msp = ezdxf.readfile(str(dxf_path)).modelspace()
+    from ezdxf import bbox
+    ext = bbox.extents(msp)
+    k = 72 / 25.4 / scale  # мм чертежа → пункты PDF
+    x0, y0 = ext.extmin.x - 1000, ext.extmin.y - 1000
+    W, H = (ext.extmax.x - x0 + 1000) * k, (ext.extmax.y - y0 + 1000) * k
+    P = lambda x, y: ((x - x0) * k, (y - y0) * k)  # noqa: E731
+    c = canvas.Canvas(str(pdf_path), pagesize=(W, H))
+    for e in msp:
+        t = e.dxftype()
+        layer = e.dxf.layer
+        c.setLineWidth(0.9 if layer in ("КОЛОННЫ", "СТЕНЫ", "РАМКА") else 0.35)
+        c.setDash(*((6, 2, 1, 2),) if layer == "ОСИ" and t == "LINE" else ())
+        if t == "LINE":
+            c.line(*P(e.dxf.start.x, e.dxf.start.y), *P(e.dxf.end.x, e.dxf.end.y))
+        elif t == "LWPOLYLINE":
+            pts = [P(x, y) for x, y in e.get_points("xy")]
+            p = c.beginPath()
+            p.moveTo(*pts[0])
+            for q in pts[1:]:
+                p.lineTo(*q)
+            if e.closed:
+                p.close()
+            c.drawPath(p, stroke=1, fill=0)
+        elif t == "CIRCLE":
+            c.circle(*P(e.dxf.center.x, e.dxf.center.y), e.dxf.radius * k)
+        elif t == "ARC":
+            cx, cy, r = e.dxf.center.x, e.dxf.center.y, e.dxf.radius
+            a0, a1 = e.dxf.start_angle, e.dxf.end_angle
+            c.arc(*P(cx - r, cy - r), *P(cx + r, cy + r), a0, (a1 - a0) % 360 or 360)
+        elif t in ("TEXT", "MTEXT"):
+            if t == "TEXT":
+                text, h, rot = e.dxf.text, e.dxf.height, e.dxf.get("rotation", 0)
+                ha, va = e.dxf.get("halign", 0), e.dxf.get("valign", 0)
+                pt = e.dxf.align_point if (ha or va) and e.dxf.hasattr("align_point") else e.dxf.insert
+            else:
+                text, h, rot, ha, va, pt = e.plain_text(), e.dxf.char_height, 0, 0, 3, e.dxf.insert
+            size = h / 0.72 * k
+            c.saveState()
+            c.translate(*P(pt.x, pt.y))
+            c.rotate(rot)
+            c.setFont("CCDemo", size)
+            dy = {0: 0, 1: 0, 2: -h * k / 2, 3: -h * k}.get(va, 0)
+            draw = {1: c.drawCentredString, 2: c.drawRightString}.get(ha, c.drawString)
+            draw(0, dy, text)
+            c.restoreState()
+    c.showPage()
+    c.save()
+    return pdf_path
 
 
 # ---------------------------------------------------------------- АР: архитектурный план

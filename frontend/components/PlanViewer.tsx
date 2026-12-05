@@ -6,9 +6,14 @@ import type { Geometry, IssueRow } from "@/lib/api";
 
 type VB = { x: number; y: number; w: number; h: number };
 
-const LAYER_STYLE = (layer: string) => {
+const LAYER_STYLE = (layer: string): { stroke: string; width: number; dash?: string; opacity?: number; fill?: string } => {
   const l = layer.toUpperCase();
   if (/ОС|AXIS|GRID/.test(l)) return { stroke: "var(--muted)", width: 0.8, dash: "6 4 1 4", opacity: 0.55 };
+  // псевдо-слои векторного PDF
+  if (l === "КОНТУРЫ") return { stroke: "var(--plan-line)", width: 1.5, opacity: 0.95 };
+  if (l === "ШТРИХОВЫЕ") return { stroke: "var(--muted)", width: 0.8, dash: "6 4 1 4", opacity: 0.6 };
+  if (l === "ЗАЛИВКА") return { stroke: "var(--plan-line)", width: 0.6, opacity: 0.5 };
+  if (l === "ЛИНИИ") return { stroke: "var(--plan-line)", width: 0.9, opacity: 0.7 };
   if (/КОЛОН|COLUMN/.test(l)) return { stroke: "var(--plan-line)", width: 1.2, fill: "rgba(148,163,184,.45)" };
   if (/БАЛ|BEAM/.test(l)) return { stroke: "#7dd3fc", width: 1.1, opacity: 0.9 };
   if (/СТЕН|WALL/.test(l)) return { stroke: "var(--plan-line)", width: 2.2, opacity: 0.9 };
@@ -16,8 +21,8 @@ const LAYER_STYLE = (layer: string) => {
   return { stroke: "var(--plan-line)", width: 1, opacity: 0.75 };
 };
 
-export function PlanViewer({ geometry, issues, selected, onSelect }:
-  { geometry: Geometry; issues: IssueRow[]; selected: number | null; onSelect: (n: number) => void }) {
+export function PlanViewer({ geometry, issues, selected, onSelect, focus = false }:
+  { geometry: Geometry; issues: IssueRow[]; selected: number | null; onSelect: (n: number) => void; focus?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [px, setPx] = useState({ w: 800, h: 520 });
@@ -33,6 +38,20 @@ export function PlanViewer({ geometry, issues, selected, onSelect }:
   }, [geometry.bounds]);
   const [vb, setVb] = useState<VB>(fit);
   useEffect(() => setVb(fit), [fit]);
+  // размер маркера — от размера листа: и для DXF в мм, и для PDF в пунктах
+  const span = Math.max(fit.w, fit.h);
+
+  // выбранное расхождение — в центр и крупнее (клик в списке «показывает» элемент на плане)
+  // приближаем, только когда расхождение выбрал человек (focus); при открытии виден весь лист
+  useEffect(() => {
+    if (!focus) return;
+    const it = issues.find((i) => i.number === selected);
+    if (!it || it.x === null || it.y === null) return;
+    const w = Math.min(fit.w, Math.max(span / 5, fit.w / 6));
+    const h = (w * fit.h) / fit.w;
+    setVb({ x: it.x - w / 2, y: -it.y - h / 2, w, h });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, fit, focus]);
 
   useEffect(() => {
     const el = ref.current;
@@ -149,24 +168,26 @@ export function PlanViewer({ geometry, issues, selected, onSelect }:
               </g>
             );
           })())}
-          {geometry.texts?.map(([x, y, h, text, layer], i) => show(layer) && (() => {
+          {geometry.texts?.map(([x, y, h, text, layer, rot], i) => show(layer) && (() => {
             const axis = /ОС|AXIS|GRID/i.test(layer);
             if (h / upp < 3.5) return null; // как в CAD: мелкие подписи видны при увеличении
-            if (x < view.x - h * 40 || x > view.x + view.w || -y < view.y - h || -y > view.y + view.h + h) return null;
+            const far = h * Math.max(40, text.length);
+            if (x < view.x - far || x > view.x + view.w + far || -y < view.y - far || -y > view.y + view.h + far) return null;
             const fs = h;
             return <text key={`t${i}`} x={x} y={-y} fontSize={fs} fill={axis ? "var(--fg)" : "var(--muted)"}
+              transform={rot ? `rotate(${-rot} ${x} ${-y})` : undefined}
               textAnchor={axis ? "middle" : "start"} dominantBaseline={axis ? "central" : "auto"}>{text}</text>;
           })())}
 
           {issues.filter((i) => i.x !== null && i.y !== null).map((i) => {
-            const crit = i.level === "critical";
-            const color = crit ? "#ef4444" : "#3b82f6";
+            // красный — критично, жёлтый — важно, синий — средне
+            const color = i.level === "critical" ? "#ef4444" : i.level === "important" ? "#f59e0b" : "#3b82f6";
             const r = 11 * upp;
-            const box = Math.max(900, 26 * upp);
+            const box = Math.max(span / 45, 26 * upp);
             const active = i.number === selected;
             return (
               <g key={i.number} className="cursor-pointer" onPointerDown={(e) => e.stopPropagation()} onClick={() => onSelect(i.number)}>
-                <rect x={i.x! - box / 2} y={-i.y! - box / 2} width={box} height={box} rx={60}
+                <rect x={i.x! - box / 2} y={-i.y! - box / 2} width={box} height={box} rx={box * 0.08}
                   fill={color} fillOpacity={active ? 0.22 : 0.12} stroke={color} strokeOpacity={active ? 1 : 0.7}
                   strokeWidth={active ? 2 : 1.2} vectorEffect="non-scaling-stroke" />
                 {active && <circle cx={i.x! + box / 2} cy={-i.y! - box / 2} r={r * 1.9} fill={color} opacity=".25">

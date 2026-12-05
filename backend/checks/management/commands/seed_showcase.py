@@ -8,6 +8,7 @@
     python manage.py seed_showcase            # создать (пропускает уже созданные проекты)
     python manage.py seed_showcase --reset    # пересоздать демо-проекты
     python manage.py seed_showcase --remove   # удалить демо-проекты
+    python manage.py seed_showcase --pdf      # добавить в демо-проекты PDF-выпуск листа КЖ (проверка PDF)
 """
 import datetime
 import os
@@ -40,6 +41,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--reset", action="store_true", help="пересоздать демо-проекты")
         parser.add_argument("--remove", action="store_true", help="удалить демо-проекты")
+        parser.add_argument("--pdf", action="store_true",
+                            help="добавить PDF-выпуск листа КЖ (с неверно подписанным размером) и проверить его")
 
     def handle(self, *args, **o):
         org = S.current_org()
@@ -54,10 +57,30 @@ class Command(BaseCommand):
                 continue
             if p and p.drawings.filter(checks__version="v1.2").exists():
                 self.stdout.write(f"уже есть: {spec['name']}")
-                continue
-            if p:
-                S.delete_project(p, team[0])  # недостроенный прошлый запуск
-            self._build(org, team, spec)
+            else:
+                if p:
+                    S.delete_project(p, team[0])  # недостроенный прошлый запуск
+                p = self._build(org, team, spec)
+            if o["pdf"]:
+                self._pdf(p, spec)
+
+    def _pdf(self, p, spec):
+        """PDF-выпуск последней версии листа КЖ: та же сверка с расчётом + проверка размеров по построению."""
+        name = "КЖ_План_колонн_и_балок_выпуск.pdf"
+        d = S.project_dir(p)
+        remote = {x["name"] for x in storage.list_prefix("drawings", p.folder)} if storage.cloud() else set()
+        if name in remote or (d / name).exists() and p.drawings.filter(path__endswith=name).exists():
+            self.stdout.write(f"  PDF уже есть: {p.name}")
+            return
+        v = spec["versions"][-1]
+        xs, _ = B.grid(spec)
+        wrong = {("x", 1): int(round(xs[2] - xs[1])) + 300}  # подпись на 300 мм больше построения
+        B.write_kzh_pdf(spec, d / name, v["errors"], v["extras"], dim_errors=wrong)
+        self._put(p, d / name, timezone.now())
+        checks = S.scan_project(p, S.local_project_dir(p, force_sync=True), None)
+        pdf = p.drawings.filter(path__endswith=name).first()
+        c = pdf.latest_check() if pdf else None
+        self.stdout.write(f"  PDF: {p.name} — расхождений {c.issues_total if c else '—'} (проверок {len(checks)})")
 
     # ----------------------------------------------------------------
 
@@ -150,3 +173,4 @@ class Command(BaseCommand):
         latest = {c.drawing_id: c for c in Check.objects.filter(drawing__project=p).order_by("created_at")}
         found = [(c.version, c.issues_total) for c in Check.objects.filter(drawing__path__endswith=kzh.name, drawing__project=p).order_by("created_at")]
         self.stdout.write(f"создан: {p.name} — КЖ по версиям (версия, расхождений): {found}; проверок {len(latest)} черт.")
+        return p

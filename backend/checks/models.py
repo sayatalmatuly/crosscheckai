@@ -132,8 +132,8 @@ class Check(models.Model):
     def result(self):
         if self.error:
             return "convert" if self.error.startswith("Конвертация DWG") else "error"
-        if self.note:
-            return "nocheck"
+        if self.note and not self.issues_total:
+            return "nocheck"  # без сверки с расчётом, но расхождения самого чертежа (размеры, оси) показываем
         if self.issues_critical:
             return "critical"
         return "warning" if self.issues_total else "ok"

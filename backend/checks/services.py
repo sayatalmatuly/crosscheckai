@@ -198,7 +198,10 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
             if Path(dxf_path).stat().st_size > MAX_DXF_MB * 1024 * 1024:
                 raise ValueError(f"файл больше {MAX_DXF_MB} МБ — слишком большой для просмотра")
             issues, stats, geo = checker.check_files(dxf_path, calc_path, drawing.project.calc_mapping)
-            if calc_path is None:
+            own = issues[len(issues) - stats.get("own_issues", 0):] if stats.get("own_issues") else []
+            if stats.get("no_vector"):
+                note = "PDF без векторных чертежей (скан или текст) — показан как документ"
+            elif calc_path is None:
                 note = "Чертёж открыт без сверки: в папке проекта нет расчёта (calc.csv, calc.xlsx или calc.xls)"
             elif stats.get("calc_error"):
                 note = f"Расчёт не прочитан: {stats['calc_error']}"
@@ -206,9 +209,11 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
                 note = ("На чертеже не найдено подписей элементов вида «К-3 400x400 4Ø20» — сверять нечего"
                         if drawing.section in STRUCTURAL else
                         f"Чертёж раздела {drawing.section} открыт для просмотра — сверка с расчётом выполняется для КЖ и КМ")
-                # например, архитектурный план рядом с КЖ: элементы расчёта не «отсутствуют» на нём
-                issues = []
-                stats = dict(stats, elements_total=0, elements_ok=0, issues_total=0, issues_critical=0)
+                # например, архитектурный план рядом с КЖ: элементы расчёта не «отсутствуют» на нём;
+                # остаются только расхождения самого чертежа (размеры, марки, оси)
+                issues = own
+                stats = dict(stats, elements_total=0, elements_ok=0, issues_total=len(own),
+                             issues_critical=sum(i["level"] == "critical" for i in own))
         except Exception as e:  # файл мог быть сохранён наполовину — повторим при следующем изменении
             error = f"не удалось прочитать чертёж: {e}"
 
@@ -218,6 +223,8 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
     with transaction.atomic():
         if geo is not None:
             drawing.geometry = geo
+        elif drawing.kind == "pdf" and drawing.geometry:
+            drawing.geometry = {}  # новая версия PDF без векторных листов — старый план не показываем
         drawing.updated_at = timezone.now()
         drawing.save()
         check = Check.objects.create(
@@ -226,7 +233,8 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
             issues_total=stats.get("issues_total", 0), issues_critical=stats.get("issues_critical", 0),
         )
         created = Issue.objects.bulk_create([
-            Issue(check_run=check, number=n, sheet=drawing.sheet,
+            Issue(check_run=check, number=n,
+                  sheet=f"{drawing.sheet} · стр. {i['details']['sheet']}" if (i.get("details") or {}).get("sheet") else drawing.sheet,
                   status=carry[(i["element"], i["kind"])].status if (i["element"], i["kind"]) in carry else "open",
                   assignee=carry[(i["element"], i["kind"])].assignee if (i["element"], i["kind"]) in carry else None,
                   **{k: i[k] for k in ("element", "kind", "level", "title", "message", "fix", "location",
@@ -261,7 +269,7 @@ def _upsert_drawing(project, rel, shown, kind, source, mtime, calc_mtime):
         return drawing, "Загружен чертёж" if kind == "dxf" else "Загружен документ"
     # время сравниваем с допуском: Postgres через пулер может вернуть float с округлением до микросекунд
     file_changed = abs((drawing.file_mtime or 0) - mtime) > 0.01
-    calc_changed = kind == "dxf" and abs((drawing.calc_mtime or 0) - calc_mtime) > 0.01
+    calc_changed = kind in ("dxf", "pdf") and abs((drawing.calc_mtime or 0) - calc_mtime) > 0.01
     if file_changed or calc_changed:
         reason = "Обновлён чертёж" if file_changed else "Обновлён расчёт"
         if file_changed:
@@ -300,12 +308,15 @@ def scan_project(project, folder, oda=None):
                 done.append(run_check(drawing, None if err else dxf, calc, reason or "Повторная попытка чтения", error=err))
         elif ext == ".pdf":
             drawing, reason = _upsert_drawing(project, str(f.relative_to(root)), f.name, "pdf", "",
-                                              f.stat().st_mtime, 0)
-            if reason:
+                                              f.stat().st_mtime, calc_mtime)
+            from . import pdfplan
+            # PDF тоже проверяется: векторные листы — план с расхождениями; загруженные раньше — один раз
+            if pdfplan.available() and (reason or not drawing.checks.exists()):
+                done.append(run_check(drawing, f, calc, reason or "Чертёж PDF прочитан"))
+            elif reason:
                 drawing.save()
                 Activity.objects.create(organization=project.organization, actor=current_profile(), action=reason,
                                         target=f.name, project=project)
-                done.append(None)
     return [c for c in done if c is not None]
 
 
@@ -341,7 +352,7 @@ def latest_checks(org):
     """drawing_id -> последняя проверка."""
     latest = {}
     for c in (Check.objects.filter(drawing__project__organization=org)
-              .order_by("drawing_id", "-created_at").select_related("drawing")):
+              .order_by("drawing_id", "-created_at").select_related("drawing").defer("drawing__geometry")):
         latest.setdefault(c.drawing_id, c)
     return latest
 
@@ -411,7 +422,8 @@ def drawing_summary(d, check):
     return dict(
         id=d.id, name=d.name, section=d.section, sheet=d.sheet, version=d.version, kind=d.kind,
         updated_at=d.updated_at, project={"id": d.project_id, "name": d.project.name},
-        result="document" if d.kind == "pdf" else check.result if check else "pending",
+        result=("document" if d.kind == "pdf" and (check is None or check.note.startswith("PDF без векторных"))
+                else check.result if check else "pending"),
         compliance=check.compliance if check and check.elements_total else None,
         issues=check.issues_total if check else 0, critical=check.issues_critical if check else 0,
         checked_at=check.created_at if check else None, error=check.error if check else "",
@@ -544,7 +556,7 @@ def calc_info(project, latest=None):
 
 def recheck_project(project):
     """Перепроверить все чертежи проекта (например, после смены сопоставления столбцов)."""
-    for d in project.drawings.filter(kind="dxf"):
+    for d in project.drawings.filter(kind__in=("dxf", "pdf")):
         d.calc_mtime = -1
         d.save(update_fields=["calc_mtime"])
     if project.folder:

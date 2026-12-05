@@ -103,10 +103,15 @@ def _geometry(doc, space):
             elif t in ("TEXT", "MTEXT"):
                 if t == "MTEXT":
                     text, h, p = e.plain_text(), e.dxf.get("char_height", 250), e.dxf.insert
+                    rot = e.get_rotation() if hasattr(e, "get_rotation") else e.dxf.get("rotation", 0)
                 else:
                     text, h, p = e.dxf.text, e.dxf.get("height", 250), e.get_placement()[1]
+                    rot = e.dxf.get("rotation", 0)
                 if text and text.strip():
-                    texts.append([p.x, p.y, h, text.strip()[:200], layer]); vertices += 1
+                    row = [p.x, p.y, h, text.strip()[:200], layer]
+                    if round(rot or 0) % 360:
+                        row.append(round(rot))  # поворот (градусы против часовой) — для вертикальных размеров
+                    texts.append(row); vertices += 1
         except Exception:
             continue  # битый примитив не должен ронять весь чертёж
     return dict(lines=lines, polys=polys, circles=circles, texts=texts, truncated=truncated)
@@ -122,7 +127,7 @@ def _robust_bounds(geo):
     for x, y, r, _ in geo["circles"]:
         xs += [x - r, x + r]; ys += [y - r, y + r]
     if not xs:
-        for x, y, h, text, _ in geo["texts"]:
+        for x, y, h, text, *_ in geo["texts"]:
             xs += [x, x + h * 0.6 * len(text)]; ys += [y, y + h]
     if not xs:
         return [0, 0, 1000, 1000]
@@ -149,7 +154,7 @@ def _round_geometry(geo):
         pts = [[r(x), r(y)] for x, y in p["points"]]
         p["points"] = [q for i, q in enumerate(pts) if i == 0 or q != pts[i - 1]]  # без повторов
     geo["circles"] = [[r(x), r(y), r(rr) or 1, l] for x, y, rr, l in geo["circles"]]
-    geo["texts"] = [[r(x), r(y), r(h) or 1, t, l] for x, y, h, t, l in geo["texts"]]
+    geo["texts"] = [[r(t[0]), r(t[1]), r(t[2]) or 1, *t[3:]] for t in geo["texts"]]
     geo["bounds"] = [r(v) for v in geo["bounds"]]
     return geo
 
@@ -157,7 +162,7 @@ def _round_geometry(geo):
 def _axes(geo):
     """Оси по подписям в кружках на слое осей: цифры — вертикальные (x), буквы — горизонтальные (y)."""
     vertical, horizontal = [], []
-    for x, y, h, text, layer in geo["texts"]:
+    for x, y, h, text, layer, *_ in geo["texts"]:
         t = text.strip()
         if not AXIS_LAYER.search(layer) or not t or len(t) > 3:
             continue
@@ -167,7 +172,7 @@ def _axes(geo):
         if t.isdigit():
             if all(a[0] != t for a in vertical):
                 vertical.append((t, cx))
-        elif t.isalpha():
+        elif t.isalpha() and t.isupper() and len(t) <= 2:  # «А», «Б», «АА»; не слова вроде «На», «Тип»
             if all(a[0] != t for a in horizontal):
                 horizontal.append((t, cy))
     return {"x": sorted(vertical, key=lambda a: a[1]), "y": sorted(horizontal, key=lambda a: a[1])}
@@ -220,8 +225,8 @@ def load_dxf(path):
         return doc
 
 
-def read_drawing(path):
-    """Возвращает (элементы, геометрия). Элемент: name, type, b, h, n, d, x, y."""
+def read_drawing(path, with_space=False):
+    """Возвращает (элементы, геометрия[, пространство DXF]). Элемент: name, type, b, h, n, d, x, y."""
     doc = load_dxf(path)
     space, space_name = _drawing_space(doc)
     geo = _geometry(doc, space)
@@ -239,7 +244,41 @@ def read_drawing(path):
     for it in items.values():
         it["x"], it["y"] = _anchor(it, geo)
     _round_geometry(geo)
-    return items, geo
+    return (items, geo, space) if with_space else (items, geo)
+
+
+def _labels(geo):
+    """Подписи элементов «К-3 400x400 4Ø20» на листе PDF (координаты — точка подписи)."""
+    items = {}
+    for x, y, _h, text, *_ in geo["texts"]:
+        for m in LABEL.finditer(text):
+            name, b, h, n, d = m.groups()
+            name = re.sub(r"\s+", "", name)
+            items.setdefault(norm(name), dict(name=name, type=kind_of(name), b=int(b), h=int(h),
+                                              n=int(n), d=int(d), lx=x, ly=y, x=x, y=y))
+    return items
+
+
+def read_pdf(path):
+    """Векторный PDF: (элементы, геометрия, расхождения самого чертежа). Геометрия: {"sheets": [...], ...}.
+    None вместо геометрии — в PDF нет векторных листов-чертежей (скан или текст)."""
+    from . import consistency, pdfplan
+
+    if not pdfplan.available():
+        return {}, None, []
+    sheets = pdfplan.read_pdf(path)
+    if not sheets:
+        return {}, None, []
+    items, own = {}, []
+    for g in sheets:
+        g["axes"] = _axes(g)
+        for key, it in _labels(g).items():
+            it["sheet"] = g["page"]
+            items.setdefault(key, it)
+        own += consistency.sheet_issues(g, g["page"])
+    geo = dict(kind="pdf", sheets=sheets, bounds=sheets[0]["bounds"], space=sheets[0]["space"], units=0,
+               sheet_list=[dict(page=g["page"], title=g["title"], truncated=g["truncated"]) for g in sheets])
+    return items, geo, own
 
 
 # ---------------------------------------------------------------- расчёт
@@ -431,19 +470,39 @@ def compare(drawing, calc, axes=None):
 
 
 def check_files(dxf_path, calc_path, mapping=None):
-    """Чертёж читается всегда (для просмотра); сверка — только если есть расчёт."""
-    drawing, geo = read_drawing(dxf_path)
+    """Чертёж (DXF или векторный PDF) читается всегда — для просмотра и проверки самого чертежа
+    (размеры, марки, оси); сверка с расчётом — только если есть расчёт.
+    stats["own_issues"] — расхождения самого чертежа (они идут в конце списка issues)."""
+    from . import consistency
+
+    if Path(dxf_path).suffix.lower() == ".pdf":
+        drawing, geo, own = read_pdf(dxf_path)
+        if geo is None:
+            return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
+                            labels_found=0, own_issues=0, no_vector=True), None
+        axes = {"x": [], "y": []}
+    else:
+        drawing, geo, space = read_drawing(dxf_path, with_space=True)
+        own = consistency.sheet_issues(geo, None, space)
+        axes = geo["axes"]
+    base = dict(elements_total=0, elements_ok=0, issues_total=len(own),
+                issues_critical=sum(i["level"] == CRITICAL for i in own), labels_found=len(drawing), own_issues=len(own))
     if calc_path is None:
-        return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
-                        labels_found=len(drawing)), geo
+        return own, base, geo
     try:
         calc = read_calc(calc_path, mapping)
     except Exception as e:  # плохой расчёт не должен прятать чертёж
-        return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
-                        labels_found=len(drawing), calc_error=str(e)), geo
-    issues, stats = compare(drawing, calc, geo["axes"])
-    stats["labels_found"] = len(drawing)
-    return issues, stats, geo
+        return own, dict(base, calc_error=str(e)), geo
+    issues, stats = compare(drawing, calc, axes)
+    for i in issues:  # в PDF элемент живёт на своём листе
+        src = drawing.get(norm(i["element"]))
+        if src and src.get("sheet"):
+            i["details"] = dict(i["details"], sheet=src["sheet"])
+            i["location"] = locate(i["x"], i["y"], next((g["axes"] for g in geo.get("sheets", []) if g["page"] == src["sheet"]), axes))
+    stats.update(labels_found=len(drawing), own_issues=len(own),
+                 issues_total=stats["issues_total"] + len(own),
+                 issues_critical=stats["issues_critical"] + base["issues_critical"])
+    return issues + own, stats, geo
 
 
 if __name__ == "__main__":
