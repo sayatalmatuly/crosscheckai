@@ -74,6 +74,36 @@ export interface Geometry {
   axes?: { x: [string, number][]; y: [string, number][] };
 }
 
+// ---------------------------------------------------------------- ИИ-анализ PDF
+
+export interface AiElement {
+  mark: string; kind: "column" | "beam" | "slab" | "wall" | "foundation" | "truss" | "other";
+  origin: "calculation" | "drawing" | "specification";
+  b_mm: number | null; h_mm: number | null; length_mm: number | null; n_bars: number | null; d_bar_mm: number | null;
+  concrete: string | null; steel: string | null; axis_x: string | null; axis_y: string | null; level_m: number | null;
+  page: number; quote: string;
+}
+export interface AiExtract {
+  document_type: string; summary: string;
+  grid: { x: { name: string; offset_mm: number }[]; y: { name: string; offset_mm: number }[]; page: number | null };
+  floors: number | null; floor_height_mm: number | null;
+  levels: { name: string; value_m: number; page: number }[];
+  loads: { name: string; value: number; unit: string; page: number }[];
+  elements: AiElement[]; notes: string[];
+}
+export interface AiScene {
+  title: string; description: string; assumptions: string[];
+  objects: { kind: string; mark: string; x: number; y: number; z: number; sx: number; sy: number; sz: number;
+    rotation_deg: number; material: string; issue: boolean; note: string }[];
+  seconds?: number; model?: string; stale?: boolean; usage?: { input_tokens: number; output_tokens: number };
+}
+export interface AiState {
+  available: boolean; model: string;
+  extract: { data: AiExtract; seconds: number; model: string; pages_total: number | null; pages_sent: number | null;
+    edited: boolean; usage: { input_tokens: number; output_tokens: number } } | null;
+  scene: AiScene | null;
+}
+
 // ---------------------------------------------------------------- загрузка с автообновлением
 
 const isLocalHost = () =>

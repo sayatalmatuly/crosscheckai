@@ -469,31 +469,68 @@ def compare(drawing, calc, axes=None):
     return issues, stats
 
 
-def check_files(dxf_path, calc_path, mapping=None):
+def _ai_sheet_xy(it, geo):
+    """Координаты элемента, найденного ИИ, по осям его листа (если оси на листе распознаны)."""
+    for g in geo.get("sheets", []) if geo else []:
+        if it.get("sheet") and g.get("page") != it["sheet"]:
+            continue
+        xs, ys = dict(g["axes"]["x"]), dict(g["axes"]["y"])
+        if it.get("axis_x") in xs and it.get("axis_y") in ys:
+            it["sheet"] = g.get("page")
+            return xs[it["axis_x"]], ys[it["axis_y"]]
+    return None, None
+
+
+def check_files(dxf_path, calc_path, mapping=None, ai=None):
     """Чертёж (DXF или векторный PDF) читается всегда — для просмотра и проверки самого чертежа
     (размеры, марки, оси); сверка с расчётом — только если есть расчёт.
+    ai — данные, которые ИИ извлёк из этого PDF (checks.ai.extract): расчёт из PDF становится расчётом
+    для сверки (если файла расчёта нет), подписи, найденные ИИ, дополняют подписи с чертежа, а для PDF
+    без векторных листов алгоритм рисует план по осям и элементам из этих данных.
     stats["own_issues"] — расхождения самого чертежа (они идут в конце списка issues)."""
+    from . import ai as AI
     from . import consistency
 
     if Path(dxf_path).suffix.lower() == ".pdf":
         drawing, geo, own = read_pdf(dxf_path)
+        if geo is None and ai:
+            plan = AI.plan_geometry(ai)
+            if plan:
+                plan.update(page=0, title="План по данным ИИ")
+                geo = dict(kind="pdf", sheets=[plan], bounds=plan["bounds"], space=plan["space"], units=4,
+                           sheet_list=[dict(page=0, title="План по данным ИИ", truncated=False)], ai_plan=True)
         if geo is None:
             return [], dict(elements_total=0, elements_ok=0, issues_total=0, issues_critical=0,
                             labels_found=0, own_issues=0, no_vector=True), None
         axes = {"x": [], "y": []}
+        if ai:  # подписи, которые нашёл ИИ (например, в таблицах или со сложным шрифтом)
+            for key, it in AI.drawing_items(ai).items():
+                if key not in drawing:
+                    if geo.get("ai_plan"):
+                        it["sheet"] = 0
+                    it["x"], it["y"] = _ai_sheet_xy(it, geo)
+                    drawing[key] = it
     else:
         drawing, geo, space = read_drawing(dxf_path, with_space=True)
         own = consistency.sheet_issues(geo, None, space)
         axes = geo["axes"]
     base = dict(elements_total=0, elements_ok=0, issues_total=len(own),
                 issues_critical=sum(i["level"] == CRITICAL for i in own), labels_found=len(drawing), own_issues=len(own))
-    if calc_path is None:
+    ai_calc = AI.calc_items(ai) if ai else {}
+    if calc_path is None and not ai_calc:
         return own, base, geo
-    try:
-        calc = read_calc(calc_path, mapping)
-    except Exception as e:  # плохой расчёт не должен прятать чертёж
-        return own, dict(base, calc_error=str(e)), geo
+    if calc_path is None:
+        calc = ai_calc  # расчёт, найденный ИИ в самом PDF
+    else:
+        try:
+            calc = read_calc(calc_path, mapping)
+        except Exception as e:  # плохой расчёт не должен прятать чертёж
+            return own, dict(base, calc_error=str(e)), geo
     issues, stats = compare(drawing, calc, axes)
+    if calc is ai_calc:
+        stats["calc_source"] = "ai"
+        for i in issues:
+            i["details"] = dict(i["details"], basis="Расчёт из PDF (ИИ)")
     for i in issues:  # в PDF элемент живёт на своём листе
         src = drawing.get(norm(i["element"]))
         if src and src.get("sheet"):

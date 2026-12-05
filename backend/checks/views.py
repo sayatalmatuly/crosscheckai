@@ -1,6 +1,7 @@
 """JSON API для фронтенда на Next.js."""
 import math
 import urllib.parse
+import time
 from pathlib import Path
 
 from django.db.models import Q
@@ -342,7 +343,8 @@ def drawing_detail(request, pk):
     d = get_object_or_404(Drawing.objects.select_related("project").defer("geometry"), pk=pk, project__organization=org)
     # из геометрии (это могут быть мегабайты) берём только служебные поля — страница опрашивается часто
     g = Drawing.objects.filter(pk=d.pk).values(
-        "geometry__space", "geometry__units", "geometry__truncated", "geometry__sheet_list", "geometry__bounds").first() or {}
+        "geometry__space", "geometry__units", "geometry__truncated", "geometry__sheet_list", "geometry__bounds",
+        "geometry__ai__extract__at", "geometry__ai__scene__at").first() or {}
     history = list(d.checks.all()[:30])
     check = None
     if request.GET.get("check"):
@@ -363,6 +365,8 @@ def drawing_detail(request, pk):
         geometry_version=f"{d.file_mtime}-{check.id if check else 0}",
         has_geometry=bool(g.get("geometry__bounds")),
         sheets=g.get("geometry__sheet_list") or [],
+        ai=dict(extracted=bool(g.get("geometry__ai__extract__at")), scene=bool(g.get("geometry__ai__scene__at")),
+                version=f'{g.get("geometry__ai__extract__at") or 0}-{g.get("geometry__ai__scene__at") or 0}'),
         kind=d.kind, file_url=f"/api/drawings/{d.id}/file",
         meta=dict(space=g.get("geometry__space"), units=g.get("geometry__units"),
                   truncated=bool(g.get("geometry__truncated")), source=d.source),
@@ -386,6 +390,74 @@ def drawing_geometry(request, pk):
         resp = Response(Drawing.objects.filter(pk=d.pk).values_list("geometry", flat=True).first() or {})
     resp["Cache-Control"] = "private, max-age=300"
     return resp
+
+
+def _ai_view(d):
+    """Состояние ИИ-анализа для страницы чертежа."""
+    from . import ai
+    state = (d.geometry or {}).get("ai") or {}
+    ex, sc = state.get("extract"), state.get("scene")
+    return dict(
+        available=ai.available(), model=ai.MODEL,
+        extract=dict(data=ex["data"], seconds=ex.get("seconds"), usage=ex.get("usage"), model=ex.get("model"),
+                     pages_total=ex.get("pages_total"), pages_sent=ex.get("pages_sent"), at=ex.get("at"),
+                     edited=ex.get("edited", False)) if ex else None,
+        scene=dict(sc["scene"], seconds=sc.get("seconds"), usage=sc.get("usage"), model=sc.get("model"),
+                   at=sc.get("at"), stale=bool(ex and sc.get("at", 0) < ex.get("at", 0))) if sc else None,
+    )
+
+
+@api_view(["GET", "POST", "PATCH"])
+def drawing_ai(request, pk):
+    """ИИ-анализ PDF: GET — состояние; POST {step: "extract"|"scene"} — запустить шаг;
+    PATCH {elements: [...]} — исправить извлечённые данные вручную (после правки сверка перезапускается)."""
+    from . import ai
+    org = S.current_org()
+    d = get_object_or_404(Drawing.objects.select_related("project"), pk=pk, project__organization=org)
+    if request.method == "GET":
+        return Response(_ai_view(d))
+    if d.kind != "pdf":
+        return Response({"error": "ИИ-анализ работает с PDF"}, status=status.HTTP_400_BAD_REQUEST)
+    folder = S.local_project_dir(d.project) if d.project.folder else None
+    path = (S.settings.PROJECTS_DIR / d.path).resolve()
+    if not d.path or S.settings.PROJECTS_DIR.resolve() not in path.parents or not path.exists():
+        return Response({"error": "файл чертежа не найден"}, status=status.HTTP_404_NOT_FOUND)
+    state = dict((d.geometry or {}).get("ai") or {})
+    try:
+        if request.method == "PATCH":
+            if not state.get("extract"):
+                return Response({"error": "сначала запустите ИИ-анализ"}, status=status.HTTP_400_BAD_REQUEST)
+            rows = request.data.get("elements")
+            if not isinstance(rows, list):
+                return Response({"error": "нужен список elements"}, status=status.HTTP_400_BAD_REQUEST)
+            ex = dict(state["extract"])
+            ex["data"] = dict(ex["data"], elements=ai._clean_elements(rows))
+            ex.update(edited=True, at=time.time())
+            state["extract"] = ex
+            reason = "Данные ИИ исправлены вручную"
+        elif request.data.get("step") == "scene":
+            if not state.get("extract"):
+                return Response({"error": "сначала ИИ должен прочитать PDF"}, status=status.HTTP_400_BAD_REQUEST)
+            last = d.latest_check()
+            issues = [dict(element=i.element, title=i.title) for i in last.issues.all()] if last else []
+            state["scene"] = ai.scene(state["extract"]["data"], issues)
+            g = dict(d.geometry or {}, ai=state)
+            d.geometry = g
+            d.save(update_fields=["geometry"])
+            Activity.objects.create(organization=org, actor=S.current_profile(), project=d.project, target=d.name,
+                                    action="ИИ построил 3D-модель")
+            return Response(_ai_view(d))
+        else:
+            state = dict(state, extract=ai.extract(path))
+            state.pop("scene", None)  # старая 3D-модель относится к прошлым данным
+            reason = "ИИ извлёк данные из PDF"
+    except ai.AIError as e:
+        return Response({"error": str(e)}, status=status.HTTP_502_BAD_GATEWAY)
+    d.geometry = dict(d.geometry or {}, ai=state)
+    d.save(update_fields=["geometry"])
+    S.run_check(d, path, S.find_calc(folder) if folder else None, reason)
+    d.refresh_from_db()
+    return Response(_ai_view(d))
 
 
 @xframe_options_sameorigin  # PDF показывается во фрейме на странице чертежа (тот же сайт)

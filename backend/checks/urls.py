@@ -20,6 +20,7 @@ urlpatterns = [
     path("drawings/<int:pk>", views.drawing_detail),
     path("drawings/<int:pk>/geometry", views.drawing_geometry),
     path("drawings/<int:pk>/file", views.drawing_file),
+    path("drawings/<int:pk>/ai", views.drawing_ai),
     path("search", views.search),
     path("organization", views.organization),
     path("map", views.site_map),

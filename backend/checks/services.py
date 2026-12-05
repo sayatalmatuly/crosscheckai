@@ -193,15 +193,17 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
     """Читает чертёж (для просмотра) и сверяет с расчётом; сохраняет Check + Issue и историю."""
     profile = current_profile()
     issues, stats, geo, note = [], {}, None, ""
+    ai_state = ai_for_file(drawing, dxf_path)  # данные ИИ по этому же файлу (кэш по хэшу)
     if not error and dxf_path is not None:
         try:
             if Path(dxf_path).stat().st_size > MAX_DXF_MB * 1024 * 1024:
                 raise ValueError(f"файл больше {MAX_DXF_MB} МБ — слишком большой для просмотра")
-            issues, stats, geo = checker.check_files(dxf_path, calc_path, drawing.project.calc_mapping)
+            issues, stats, geo = checker.check_files(dxf_path, calc_path, drawing.project.calc_mapping,
+                                                     ai=(ai_state or {}).get("extract", {}).get("data"))
             own = issues[len(issues) - stats.get("own_issues", 0):] if stats.get("own_issues") else []
             if stats.get("no_vector"):
                 note = "PDF без векторных чертежей (скан или текст) — показан как документ"
-            elif calc_path is None:
+            elif calc_path is None and stats.get("calc_source") != "ai":
                 note = "Чертёж открыт без сверки: в папке проекта нет расчёта (calc.csv, calc.xlsx или calc.xls)"
             elif stats.get("calc_error"):
                 note = f"Расчёт не прочитан: {stats['calc_error']}"
@@ -222,9 +224,12 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
 
     with transaction.atomic():
         if geo is not None:
+            if ai_state:
+                geo["ai"] = ai_state
             drawing.geometry = geo
         elif drawing.kind == "pdf" and drawing.geometry:
-            drawing.geometry = {}  # новая версия PDF без векторных листов — старый план не показываем
+            # новая версия PDF без векторных листов — старый план не показываем (данные ИИ по файлу — оставляем)
+            drawing.geometry = {"ai": ai_state} if ai_state else {}
         drawing.updated_at = timezone.now()
         drawing.save()
         check = Check.objects.create(
@@ -256,6 +261,18 @@ def run_check(drawing, dxf_path, calc_path, reason="", error=""):
             else f"Проверка завершена · расхождений: {len(issues)}",
         )
     return check
+
+
+def ai_for_file(drawing, path):
+    """Сохранённый ИИ-анализ чертежа, если он сделан по этому же файлу (по хэшу); иначе None."""
+    state = (drawing.geometry or {}).get("ai") if drawing.pk else None
+    if not state or not path or drawing.kind != "pdf":
+        return None
+    from . import ai
+    try:
+        return state if state.get("extract", {}).get("hash") == ai.file_hash(path) else None
+    except OSError:
+        return None
 
 
 def _upsert_drawing(project, rel, shown, kind, source, mtime, calc_mtime):

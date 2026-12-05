@@ -7,10 +7,12 @@ import { AlertTriangle, ChevronLeft, ChevronRight, CircleCheck, Clock, ExternalL
 import { apiFetch, ISSUE_STATUS, fmtPct, fmtTime, LEVEL, RESULT, usePoll, withToken, type Geometry, type IssueRow, type Result } from "@/lib/api";
 import { PlanViewer } from "@/components/PlanViewer";
 import { IssueWorkflow } from "@/components/IssueWorkflow";
+import { AiPanel, useAiScene } from "@/components/AiPanel";
 import dynamic from "next/dynamic";
 
 const PdfPages = dynamic(() => import("@/components/PdfPages"), { ssr: false });
 const Viewer3D = dynamic(() => import("@/components/Viewer3D").then((m) => m.Viewer3D), { ssr: false });
+const AiScene3D = dynamic(() => import("@/components/AiScene3D").then((m) => m.AiScene3D), { ssr: false });
 import { Badge, Empty, Loading, Offline, Ring, Thumb, DemoExample } from "@/components/ui";
 
 interface DrawingDetail {
@@ -23,6 +25,8 @@ interface DrawingDetail {
   geometry_version: string; has_geometry: boolean; kind: "dxf" | "pdf"; file_url: string;
   /** листы-чертежи векторного PDF (номер страницы и название) */
   sheets?: { page: number; title: string; truncated?: boolean }[];
+  /** ИИ-анализ PDF: есть ли извлечённые данные и 3D-сцена (версия меняется после каждого шага) */
+  ai?: { extracted: boolean; scene: boolean; version: string };
   meta: { space?: string; units?: number; truncated?: boolean; source?: string };
 }
 
@@ -111,7 +115,7 @@ function SectionSketch({ issue }: { issue: IssueRow }) {
   );
 }
 
-function PdfView({ data }: { data: DrawingDetail }) {
+function PdfView({ data, reload }: { data: DrawingDetail; reload: () => void }) {
   const router = useRouter();
   const src = withToken(data.file_url);
   return (
@@ -131,6 +135,7 @@ function PdfView({ data }: { data: DrawingDetail }) {
         </div>
         <a href={src} target="_blank" rel="noreferrer" className="btn"><ExternalLink size={15} /> {tr("Открыть отдельно")}</a>
       </section>
+      <AiPanel drawingId={data.drawing.id} version={data.ai?.version ?? "0"} onChanged={reload} />
       <section className="card overflow-hidden p-0">
         <PdfPages url={data.file_url} />
       </section>
@@ -155,6 +160,7 @@ export default function DrawingPage() {
   const sheets = data?.sheets ?? [];
   const isPdf = data?.kind === "pdf";
   const { geo, err: geoErr } = useGeometry(id, data?.geometry_version, Boolean(data?.has_geometry), isPdf ? sheetIdx : null);
+  const aiScene = useAiScene(Number(id), data?.ai?.version, Boolean(isPdf && data?.ai?.scene));
 
   // расхождение на другом листе PDF — переключаемся на его лист
   useEffect(() => {
@@ -173,7 +179,7 @@ export default function DrawingPage() {
   }, [data, selected]);
 
   if (!data) return <><Offline message={error} /><Loading /></>;
-  if (data.kind === "pdf" && !data.has_geometry) return <PdfView data={data} />;
+  if (data.kind === "pdf" && !data.has_geometry) return <PdfView data={data} reload={reload} />;
   const { drawing, project, check, issues } = data;
   const page = sheets[sheetIdx]?.page;
   const onSheet = isPdf ? issues.filter((i) => i.details?.sheet === page) : issues;
@@ -255,8 +261,8 @@ export default function DrawingPage() {
               </div>
             )}
             <div className="flex rounded-xl border border-line bg-panel2 p-1 text-sm">
-              {(isPdf ? (["2d", "pdf"] as const) : (["2d", "3d"] as const)).map((v) => (
-                <button key={v} onClick={() => setView(v)} title={v === "pdf" ? tr("Исходный PDF") : undefined}
+              {(isPdf ? (["2d", "3d", "pdf"] as const) : (["2d", "3d"] as const)).map((v) => (
+                <button key={v} onClick={() => setView(v)} title={v === "pdf" ? tr("Исходный PDF") : v === "3d" && isPdf ? tr("3D-модель, построенная ИИ") : undefined}
                   className={`rounded-lg px-3 py-1 ${view === v ? "bg-accent/25 text-fg" : "text-muted hover:text-fg"}`}>{v === "pdf" ? "PDF" : v.toUpperCase()}</button>
               ))}
             </div>
@@ -270,6 +276,11 @@ export default function DrawingPage() {
                 <div className="max-w-md">{check?.error || tr("Проверка запустится автоматически после сохранения файла.")}</div>
               </div>
             ) : view === "pdf" ? <div className="h-full min-h-[460px] overflow-hidden rounded-xl border border-line"><PdfPages url={data.file_url} /></div>
+              : view === "3d" && isPdf ? (aiScene && aiScene.objects.length ? <AiScene3D scene={aiScene} /> : (
+                <div className="flex h-full min-h-[460px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong px-6 text-center text-sm text-muted">
+                  <div className="font-semibold text-fg">{tr("3D для PDF строит ИИ")}</div>
+                  <div className="max-w-md">{tr("Ниже, в блоке «ИИ-анализ PDF», нажмите «Проанализировать ИИ», затем «Построить 3D (ИИ)».")}</div>
+                </div>))
               : !geo ? <Loading label={geoErr ? tr("Не удалось загрузить чертёж: {e}", { e: geoErr }) : tr("Загружаю чертёж…")} />
               : view === "2d"
               ? <PlanViewer geometry={geo} issues={onSheet} selected={selected} onSelect={pick} focus={focus} />
@@ -364,6 +375,7 @@ export default function DrawingPage() {
           )}
         </section>
       </div>
+      {isPdf && <AiPanel drawingId={drawing.id} version={data.ai?.version ?? "0"} onChanged={reload} onShow3D={() => setView("3d")} />}
     </div>
   );
 }
