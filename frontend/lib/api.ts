@@ -71,41 +71,76 @@ export interface Geometry {
 
 // ---------------------------------------------------------------- загрузка с автообновлением
 
+const isLocalHost = () =>
+  typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+/**
+ * Общий для всех компонентов GET: одинаковые одновременные запросы (например, /api/me из оболочки
+ * и со страницы профиля) объединяются, а свежий ответ (< 2 с) переиспользуется.
+ */
+const inflight = new Map<string, Promise<unknown>>();
+const fresh = new Map<string, { t: number; data: unknown }>();
+async function getShared<T>(url: string, force: boolean): Promise<T> {
+  const hit = fresh.get(url);
+  if (!force && hit && Date.now() - hit.t < 2000) return hit.data as T;
+  let p = inflight.get(url);
+  if (!p) {
+    p = (async () => {
+      const r = await apiFetch(url);
+      if (!r.ok) throw new Error(String(r.status));
+      const j = await r.json();
+      fresh.set(url, { t: Date.now(), data: j });
+      return j;
+    })().finally(() => inflight.delete(url));
+    inflight.set(url, p);
+  }
+  return p as Promise<T>;
+}
+
+/**
+ * Данные с автообновлением. Опрос идёт только на видимой вкладке; в облаке не чаще раза в 10 с
+ * (каждый запрос — вызов функции Vercel и соединение с базой).
+ */
 export function usePoll<T>(url: string | null, ms = 3000) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const urlRef = useRef(url);
   urlRef.current = url;
+  const forceRef = useRef(false);
 
   useEffect(() => {
     if (!url) return;
+    const every = isLocalHost() ? ms : Math.max(ms, 10000);
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => { clearTimeout(timer); if (alive) timer = setTimeout(load, every); };
     const load = async () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return schedule();
+      const force = forceRef.current;
+      forceRef.current = false;
       try {
-        const r = await apiFetch(url);
-        if (!r.ok) throw new Error(String(r.status));
-        const j = (await r.json()) as T;
+        const j = await getShared<T>(url, force);
         if (alive && urlRef.current === url) { setData(j); setError(null); }
       } catch {
         if (alive) setError(offlineMessage());
       } finally {
-        if (alive) timer = setTimeout(load, ms);
+        schedule();
       }
     };
+    const onVisible = () => { if (document.visibilityState === "visible") { clearTimeout(timer); load(); } };
+    document.addEventListener("visibilitychange", onVisible);
     load();
-    return () => { alive = false; clearTimeout(timer); };
+    return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, [url, ms, nonce]);
 
-  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const reload = useCallback(() => { forceRef.current = true; setNonce((n) => n + 1); }, []);
   return { data, error, reload };
 }
 
 /** Текст ошибки связи: локально — подсказка про Django на порту 8000, в облаке — про /api/health. */
 export function offlineMessage() {
-  const local = typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-  return local
+  return isLocalHost()
     ? tr("Нет связи с сервером проверки (Django, порт 8000)")
     : tr("Нет связи с сервером проверки. Проверьте /api/health и переменные окружения в Vercel");
 }
@@ -155,6 +190,7 @@ export async function uploadProjectFiles(projectId: number | string, files: { dr
 }
 
 export async function send<T = unknown>(url: string, method: string, body?: unknown): Promise<T> {
+  if (method !== "GET") fresh.clear();
   const r = await apiFetch(url, {
     method,
     headers: body instanceof FormData ? undefined : { "Content-Type": "application/json" },

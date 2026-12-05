@@ -112,7 +112,7 @@ backend/.venv/bin/python backend/manage.py migrate
 
 | Переменная | Значение |
 |---|---|
-| `DATABASE_URL` | Supabase → Connect → Session pooler (обязательно: SQLite на Vercel не сохраняется) |
+| `DATABASE_URL` | Supabase → Connect → **Transaction pooler, порт 6543** (обязательно: SQLite на Vercel не сохраняется). Session pooler (5432) на Vercel даёт «max clients reached»; адрес пулера с `:5432` Django сам переключит на `:6543` |
 | `DJANGO_SECRET_KEY` | длинная случайная строка (обязательно: на Vercel `DEBUG` выключен) |
 | `SUPABASE_URL` | адрес проекта Supabase (обязательно) |
 | `SUPABASE_SECRET_KEY` | секретный ключ `sb_secret_…` (обязательно в облаке: им Django работает с Storage и приглашает в команду; **никогда** не в `NEXT_PUBLIC_…`) |
@@ -126,7 +126,7 @@ backend/.venv/bin/python backend/manage.py migrate
 2. **Переменные** из таблицы выше.
 3. **Redeploy** (Deployments → ⋯ → Redeploy или новый push): переменные применяются только к новой сборке.
 4. В Supabase → Authentication → URL Configuration добавить адрес сайта на Vercel.
-5. Проверка: `https://<сайт>/api/health` должен вернуть JSON. Если сайт пишет «Нет связи с сервером проверки» —
+5. Проверка: `https://<сайт>/api/health` должен вернуть JSON с `"db": "ok"` и `"db_pooler": "transaction"`. Если сайт пишет «Нет связи с сервером проверки» —
    откройте этот адрес и Vercel → Logs: обычно не задана переменная.
 
 Как устроены файлы в облаке (`STORAGE=supabase`):

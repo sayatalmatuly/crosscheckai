@@ -54,8 +54,25 @@ def nav_counts(org, latest):
 def health(request):
     """Публично: жив ли сервер и включён ли вход через Supabase."""
     from .auth import auth_enabled
+    from django.db import connection
+    from . import storage
     conv = S.find_oda()
-    return Response(dict(ok=True, auth=auth_enabled(), dwg_converter=S.converter_name(conv)))
+    db = S.settings.DATABASES["default"]
+    host, port = str(db.get("HOST") or ""), str(db.get("PORT") or "")
+    pooler = ("sqlite" if "sqlite" in db["ENGINE"] else
+              "transaction" if port == "6543" else
+              "session" if host.endswith(".pooler.supabase.com") else "direct")
+    try:
+        with connection.cursor() as c:
+            c.execute("SELECT 1")
+        db_state = "ok"
+    except Exception as e:  # без строки подключения: только тип и первая строка ошибки
+        db_state = f"error: {type(e).__name__}: {str(e).splitlines()[0][:160] if str(e) else ''}"
+    out = dict(ok=db_state == "ok", auth=auth_enabled(), dwg_converter=S.converter_name(conv),
+               db=db_state, db_pooler=pooler, storage=storage.mode())
+    if S.settings.ON_VERCEL and pooler == "session":
+        out["warning"] = "На Vercel нужен Transaction pooler (порт 6543): Session pooler быстро исчерпывает лимит клиентов"
+    return Response(out, status=200 if out["ok"] else 503)
 
 
 health.cls.public = True

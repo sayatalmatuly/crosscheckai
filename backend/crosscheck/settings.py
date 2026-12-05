@@ -89,11 +89,22 @@ WSGI_APPLICATION = "crosscheck.wsgi.application"
 if ON_VERCEL and not os.environ.get("DATABASE_URL"):
     MISSING_ENV.append("DATABASE_URL")  # SQLite на Vercel не сохраняется между запросами
 if os.environ.get("DATABASE_URL"):
-    DATABASES = {"default": dj_database_url.config(conn_max_age=60, ssl_require=os.environ.get("DATABASE_SSL", "1") == "1")}
-    if str(DATABASES["default"].get("PORT")) == "6543":
-        # Transaction pooler Supabase (порт 6543) не держит курсоры и соединения между запросами
-        DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True
-        DATABASES["default"]["CONN_MAX_AGE"] = 0
+    DATABASES = {"default": dj_database_url.config(conn_max_age=0 if ON_VERCEL else 60,
+                                                   ssl_require=os.environ.get("DATABASE_SSL", "1") == "1")}
+    _db = DATABASES["default"]
+    # На Vercel каждый экземпляр функции держит своё соединение, а Session pooler Supabase (порт 5432)
+    # пускает лишь pool_size клиентов (15 на бесплатном тарифе) → «EMAXCONNSESSION max clients reached».
+    # Поэтому в облаке тот же адрес пулера переключаем на Transaction pooler (порт 6543).
+    # Отключить: DATABASE_POOL_MODE=session.
+    if (ON_VERCEL and str(_db.get("HOST", "")).endswith(".pooler.supabase.com") and str(_db.get("PORT")) == "5432"
+            and os.environ.get("DATABASE_POOL_MODE", "transaction") != "session"):
+        _db["PORT"] = 6543
+    _db["CONN_HEALTH_CHECKS"] = True
+    if str(_db.get("PORT")) == "6543":
+        # Transaction pooler не держит курсоры, соединения и подготовленные запросы между транзакциями
+        _db["DISABLE_SERVER_SIDE_CURSORS"] = True
+        _db["CONN_MAX_AGE"] = 0
+        _db.setdefault("OPTIONS", {})["prepare_threshold"] = None
 else:
     DATABASES = {
         "default": {
